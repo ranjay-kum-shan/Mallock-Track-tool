@@ -1,0 +1,38 @@
+================================================================
+  malloc_track v11 -- FINAL SUMMARY
+================================================================
+  Run duration:        0m 0s
+  Total snapshots:     0
+  Total malloc calls:  462
+  Total frees tracked: 31 (6%)
+  BT samples taken:    0
+  PtrMap occupancy:    431/2097152  (0%)
+  PtrMap evictions:   0
+================================================================
+
+  VERDICT: LEAKS DETECTED -- 1 caller(s) hold 18 KB at exit.
+
+  TOP LEAKERS AT EXIT (sorted by live bytes, descending):
+   #  Caller      Module             Live Cnt   Live Size     Allocs      Frees  Free%   Evicts
+  ----  ----------  ----------------  ---------  ----------  ---------  ---------  -----  -------
+   1  0x004c518b  zsh                     371       18 KB        395         24     6%        0
+   2  0x75643473  libc-2.31.so              1        1 KB          1          0     0%        0
+   3  0x7561700f  libc-2.31.so              1        1 KB          2          1    50%        0
+   4  0x7567c831  libc-2.31.so             19        1 KB         19          0     0%        0
+   5  0x76f93759  ld-2.31.so                1        1 KB          1          0     0%        0
+   6  0x7567ce25  libc-2.31.so             10        1 KB         10          0     0%        0
+
+  To resolve addresses to source code:
+    ./resolve_leaks.sh Eagle_Main_unstripped
+  Or manually:
+    arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x<addr>
+    (For PIE: subtract base address from malloc_track_maps.txt first)
+
+================================================================
+  Output files produced during this run:
+    /tmp/malloc_track_log.txt      -- Snapshot history (all)
+    /tmp/malloc_track_dump.txt     -- Latest snapshot
+    /tmp/malloc_track_btrace.txt   -- Sampled backtraces
+    /tmp/malloc_track_maps.txt     -- Process memory map
+    /tmp/malloc_track_summary.txt  -- This file (final verdict)
+================================================================

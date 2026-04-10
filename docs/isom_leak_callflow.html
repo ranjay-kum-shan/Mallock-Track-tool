@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Eagle_Main ISOM Memory Leak — Call Flow Visualization</title>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #c9d1d9; --dim: #8b949e; --bright: #f0f6fc;
+    --red: #f85149; --green: #3fb950; --yellow: #d29922; --blue: #58a6ff;
+    --orange: #db6d28; --purple: #bc8cff; --cyan: #39d2c0;
+    --red-bg: rgba(248,81,73,0.12); --green-bg: rgba(63,185,80,0.12);
+    --yellow-bg: rgba(210,153,34,0.12); --blue-bg: rgba(88,166,255,0.08);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; overflow-x:hidden; }
+
+  /* ─── TOP NAV ─── */
+  .topbar { background:var(--surface); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; align-items:center; gap:16px; position:sticky; top:0; z-index:100; }
+  .topbar h1 { font-size:16px; color:var(--bright); font-weight:600; }
+  .topbar .subtitle { color:var(--dim); font-size:13px; }
+  .tabs { display:flex; gap:2px; margin-left:auto; }
+  .tab { padding:8px 16px; border-radius:6px 6px 0 0; background:transparent; border:1px solid transparent;
+         color:var(--dim); cursor:pointer; font-size:13px; font-weight:500; transition: all .15s; }
+  .tab:hover { color:var(--text); background:rgba(255,255,255,0.04); }
+  .tab.active { color:var(--bright); background:var(--bg); border-color:var(--border); border-bottom-color:var(--bg); }
+
+  /* ─── PANELS ─── */
+  .panel { display:none; padding:24px; max-width:1400px; margin:0 auto; }
+  .panel.active { display:block; }
+
+  /* ─── LEGEND ─── */
+  .legend { display:flex; flex-wrap:wrap; gap:16px; margin-bottom:20px; padding:12px 16px; background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+  .legend-item { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dim); }
+  .legend-dot { width:12px; height:12px; border-radius:3px; }
+
+  /* ─── FLOW DIAGRAM ─── */
+  .flow-container { position:relative; overflow-x:auto; padding:20px 0; }
+  svg.flow { display:block; margin:0 auto; }
+  svg text { fill: var(--text); font-family:'Segoe UI',system-ui,sans-serif; }
+
+  /* ─── CODE BLOCKS ─── */
+  .code-section { margin:16px 0; }
+  .code-section h3 { font-size:14px; color:var(--bright); margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+  .code-section h3 .file { color:var(--blue); font-weight:400; font-size:12px; }
+  .code-section h3 .badge { font-size:11px; padding:2px 8px; border-radius:10px; font-weight:600; }
+  .badge-leak { background:var(--red-bg); color:var(--red); border:1px solid rgba(248,81,73,0.3); }
+  .badge-fix { background:var(--green-bg); color:var(--green); border:1px solid rgba(63,185,80,0.3); }
+  .badge-warn { background:var(--yellow-bg); color:var(--yellow); border:1px solid rgba(210,153,34,0.3); }
+  pre { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:16px; overflow-x:auto;
+        font-size:13px; line-height:1.6; font-family:'Cascadia Code','Fira Code',monospace; }
+  pre .line-num { color:#484f58; user-select:none; display:inline-block; width:36px; text-align:right; margin-right:12px; }
+  pre .hl-alloc { background:rgba(88,166,255,0.15); display:inline; }
+  pre .hl-leak { background:rgba(248,81,73,0.18); display:inline; }
+  pre .hl-fix { background:rgba(63,185,80,0.18); display:inline; }
+  pre .hl-transfer { background:rgba(188,140,255,0.15); display:inline; }
+  pre .kw { color:#ff7b72; }
+  pre .fn { color:#d2a8ff; }
+  pre .str { color:#a5d6ff; }
+  pre .cmt { color:#8b949e; font-style:italic; }
+  pre .type { color:#79c0ff; }
+  pre .num { color:#79c0ff; }
+  pre .ptr { color:#ffa657; }
+  pre .null { color:#ff7b72; }
+  pre .op { color:#c9d1d9; }
+
+  /* ─── STATS CARDS ─── */
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin:20px 0; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:16px; }
+  .card .label { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:4px; }
+  .card .value { font-size:24px; font-weight:700; }
+  .card .detail { font-size:12px; color:var(--dim); margin-top:4px; }
+
+  /* ─── PATH TABLE ─── */
+  .path-table { width:100%; border-collapse:collapse; margin:16px 0; font-size:13px; }
+  .path-table th { text-align:left; padding:10px 12px; background:var(--surface); border:1px solid var(--border);
+                   color:var(--dim); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; }
+  .path-table td { padding:10px 12px; border:1px solid var(--border); vertical-align:top; }
+  .path-table tr:hover td { background:rgba(255,255,255,0.02); }
+  .path-table .mono { font-family:'Cascadia Code','Fira Code',monospace; font-size:12px; }
+  .path-table .status-leak { color:var(--red); }
+  .path-table .status-fixed { color:var(--green); }
+  .path-table .status-remaining { color:var(--yellow); }
+
+  /* ─── INTERACTIVE STEPPER ─── */
+  .stepper { display:flex; gap:8px; margin:16px 0; flex-wrap:wrap; }
+  .step-btn { padding:6px 14px; border-radius:6px; border:1px solid var(--border); background:var(--surface);
+              color:var(--dim); cursor:pointer; font-size:12px; transition: all .15s; }
+  .step-btn:hover { border-color:var(--blue); color:var(--text); }
+  .step-btn.active { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .step-btn.leak { border-color:var(--red); }
+  .step-btn.leak.active { background:var(--red); border-color:var(--red); }
+  .step-btn.fix { border-color:var(--green); }
+  .step-btn.fix.active { background:var(--green); border-color:var(--green); color:#000; }
+  .step-display { margin:12px 0; min-height:300px; }
+
+  .callout { padding:12px 16px; border-radius:8px; margin:12px 0; font-size:13px; line-height:1.5; }
+  .callout-red { background:var(--red-bg); border-left:3px solid var(--red); }
+  .callout-green { background:var(--green-bg); border-left:3px solid var(--green); }
+  .callout-yellow { background:var(--yellow-bg); border-left:3px solid var(--yellow); }
+  .callout-blue { background:var(--blue-bg); border-left:3px solid var(--blue); }
+  .callout b { color:var(--bright); }
+
+  .obj-tracker { display:flex; gap:16px; flex-wrap:wrap; margin:12px 0; }
+  .obj-card { padding:10px 14px; border-radius:6px; border:1px solid var(--border); background:var(--surface); min-width:180px; }
+  .obj-card .obj-name { font-family:monospace; font-size:13px; font-weight:600; margin-bottom:4px; }
+  .obj-card .obj-status { font-size:12px; }
+  .obj-card.alive { border-color:var(--blue); }
+  .obj-card.alive .obj-name { color:var(--blue); }
+  .obj-card.freed { border-color:var(--green); opacity:0.5; }
+  .obj-card.freed .obj-name { color:var(--green); text-decoration:line-through; }
+  .obj-card.leaked { border-color:var(--red); }
+  .obj-card.leaked .obj-name { color:var(--red); }
+  .obj-card.pending { border-color:var(--dim); opacity:0.3; }
+
+  /* responsive */
+  @media(max-width:900px) { .panel { padding:12px; } pre { font-size:11px; } }
+</style>
+</head>
+<body>
+
+<!-- ─── TOP BAR ─── -->
+<div class="topbar">
+  <div>
+    <h1>Eagle_Main ISOM Memory Leak</h1>
+    <div class="subtitle">Call Flow Visualization &mdash; ARM iMX6SX &bull; protobuf 2.5.0 &bull; ISOM Adaptor Layer</div>
+  </div>
+  <div class="tabs">
+    <div class="tab active" onclick="showTab(0)">Call Flow</div>
+    <div class="tab" onclick="showTab(1)">Leak Paths</div>
+    <div class="tab" onclick="showTab(2)">Step-Through</div>
+    <div class="tab" onclick="showTab(3)">Fix Summary</div>
+  </div>
+</div>
+
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<!-- TAB 0: CALL FLOW DIAGRAM                                       -->
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<div class="panel active" id="panel-0">
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:var(--blue)"></div> Heap allocation (new)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:var(--purple)"></div> Ownership transfer</div>
+  <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div> Memory leak path</div>
+  <div class="legend-item"><div class="legend-dot" style="background:var(--green)"></div> Clean / fixed path</div>
+  <div class="legend-item"><div class="legend-dot" style="background:var(--yellow)"></div> Remaining leak (unfixed)</div>
+</div>
+
+<div class="flow-container">
+<svg class="flow" width="1340" height="1040" viewBox="0 0 1340 1040">
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#8b949e"/></marker>
+    <marker id="arr-red" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#f85149"/></marker>
+    <marker id="arr-green" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#3fb950"/></marker>
+    <marker id="arr-blue" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#58a6ff"/></marker>
+    <marker id="arr-purple" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#bc8cff"/></marker>
+    <marker id="arr-yellow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6Z" fill="#d29922"/></marker>
+    <filter id="glow"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+
+  <!-- Background grid -->
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+    <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1c2128" stroke-width="0.5"/>
+  </pattern>
+  <rect width="1340" height="1040" fill="url(#grid)"/>
+
+  <!-- ─── STAGE 1: ISOM Message Arrival ─── -->
+  <rect x="60" y="30" width="240" height="50" rx="6" fill="#161b22" stroke="#30363d"/>
+  <text x="180" y="52" text-anchor="middle" font-size="11" fill="#8b949e">ISOM Protocol Buffer Message</text>
+  <text x="180" y="67" text-anchor="middle" font-size="10" fill="#484f58">from Eagle_Isom / websocket</text>
+
+  <line x1="180" y1="80" x2="180" y2="110" stroke="#8b949e" marker-end="url(#arr)"/>
+
+  <!-- ─── STAGE 2: CISOMAdaptor::Parse ─── -->
+  <rect x="80" y="110" width="200" height="40" rx="6" fill="#161b22" stroke="#58a6ff"/>
+  <text x="180" y="133" text-anchor="middle" font-size="12" font-weight="600" fill="#58a6ff">CISOMAdaptor::Parse()</text>
+  <text x="288" y="133" font-size="10" fill="#484f58">L319</text>
+
+  <line x1="180" y1="150" x2="180" y2="180" stroke="#8b949e" marker-end="url(#arr)"/>
+
+  <!-- ─── STAGE 3: ForwardReqToInterfaces ─── -->
+  <rect x="30" y="180" width="300" height="44" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="2"/>
+  <text x="180" y="200" text-anchor="middle" font-size="12" font-weight="700" fill="#f0f6fc">ForwardReqToInterfaces()</text>
+  <text x="180" y="216" text-anchor="middle" font-size="10" fill="#484f58">CISOMAdaptor.cpp L497</text>
+
+  <!-- Allocation boxes -->
+  <rect x="380" y="172" width="260" height="28" rx="4" fill="rgba(88,166,255,0.12)" stroke="#58a6ff" stroke-dasharray="4"/>
+  <text x="390" y="191" font-size="11" fill="#58a6ff">① new IsomRequestObject()     L510</text>
+
+  <rect x="380" y="204" width="260" height="28" rx="4" fill="rgba(88,166,255,0.12)" stroke="#58a6ff" stroke-dasharray="4"/>
+  <text x="390" y="223" font-size="11" fill="#58a6ff">② new char[payloadSize+1]       L554</text>
+
+  <line x1="330" y1="190" x2="378" y2="186" stroke="#58a6ff" stroke-dasharray="3" marker-end="url(#arr-blue)"/>
+  <line x1="330" y1="206" x2="378" y2="218" stroke="#58a6ff" stroke-dasharray="3" marker-end="url(#arr-blue)"/>
+
+  <!-- ─── DISPATCH SWITCH ─── -->
+  <!-- COMMAND path -->
+  <line x1="110" y1="224" x2="110" y2="290" stroke="#bc8cff" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <text x="50" y="262" font-size="10" fill="#bc8cff">COMMAND</text>
+  <text x="50" y="274" font-size="9" fill="#6e7681">objecttype()</text>
+
+  <!-- ENTITY path -->
+  <line x1="180" y1="224" x2="180" y2="290" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr-red)"/>
+  <text x="142" y="262" font-size="10" fill="#f85149">ENTITY</text>
+
+  <!-- CONFIG path -->
+  <line x1="250" y1="224" x2="250" y2="290" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr-red)"/>
+  <text x="220" y="262" font-size="10" fill="#f85149">CONFIG</text>
+
+  <!-- CUSTOM path -->
+  <line x1="320" y1="224" x2="380" y2="290" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+  <text x="320" y="262" font-size="10" fill="#bc8cff">CUSTOM</text>
+
+  <!-- ENTITY box (always null) -->
+  <rect x="130" y="290" width="160" height="52" rx="6" fill="var(--red-bg)" stroke="#f85149"/>
+  <text x="210" y="310" text-anchor="middle" font-size="11" fill="#f85149">m_pcInfoInterface</text>
+  <text x="210" y="325" text-anchor="middle" font-size="12" font-weight="700" fill="#f85149">== nullptr (ALWAYS)</text>
+  <text x="210" y="338" text-anchor="middle" font-size="9" fill="#8b949e">RegisterInfoInterface() never called</text>
+
+  <!-- CONFIG box (always null) -->
+  <!-- reuse note -->
+
+  <!-- COMMAND → Process() -->
+  <rect x="20" y="290" width="180" height="44" rx="6" fill="#161b22" stroke="#bc8cff" stroke-width="2"/>
+  <text x="110" y="310" text-anchor="middle" font-size="11" font-weight="600" fill="#bc8cff">m_pcCommandInterface</text>
+  <text x="110" y="326" text-anchor="middle" font-size="11" font-weight="600" fill="#f0f6fc">→ Process(obj, payload)</text>
+
+  <!-- CUSTOM → ProcessObjectEditingConfig -->
+  <rect x="340" y="290" width="240" height="44" rx="6" fill="#161b22" stroke="#bc8cff"/>
+  <text x="460" y="310" text-anchor="middle" font-size="11" font-weight="600" fill="#bc8cff">m_pcCommandInterface</text>
+  <text x="460" y="326" text-anchor="middle" font-size="10" fill="#f0f6fc">→ ProcessObjectEditingConfig()</text>
+
+  <!-- ─── STAGE 4: CISOMCmdInterface::Process ─── -->
+  <line x1="110" y1="334" x2="110" y2="374" stroke="#bc8cff" marker-end="url(#arr-purple)"/>
+
+  <rect x="10" y="374" width="360" height="50" rx="6" fill="#161b22" stroke="#d29922" stroke-width="2"/>
+  <text x="190" y="394" text-anchor="middle" font-size="12" font-weight="700" fill="#f0f6fc">CISOMCmdInterface::Process()</text>
+  <text x="190" y="410" text-anchor="middle" font-size="10" fill="#484f58">CISOMCmdInterface.cpp L334</text>
+
+  <rect x="420" y="374" width="260" height="28" rx="4" fill="rgba(88,166,255,0.12)" stroke="#58a6ff" stroke-dasharray="4"/>
+  <text x="430" y="393" font-size="11" fill="#58a6ff">③ new CISOMGCPCommandObjects()   L340</text>
+  <line x1="370" y1="390" x2="418" y2="388" stroke="#58a6ff" stroke-dasharray="3" marker-end="url(#arr-blue)"/>
+
+  <!-- ─── STAGE 5: Entity Type Switch (~25 cases) ─── -->
+  <text x="190" y="445" text-anchor="middle" font-size="10" fill="#8b949e">switch(GetEntityType()) — 25+ entity types</text>
+
+  <!-- Fan-out lines -->
+  <line x1="60" y1="424" x2="60" y2="480" stroke="#8b949e" marker-end="url(#arr)"/>
+  <line x1="130" y1="424" x2="130" y2="480" stroke="#8b949e" marker-end="url(#arr)"/>
+  <line x1="200" y1="424" x2="200" y2="480" stroke="#8b949e" marker-end="url(#arr)"/>
+  <line x1="270" y1="424" x2="270" y2="480" stroke="#8b949e" marker-end="url(#arr)"/>
+  <line x1="340" y1="424" x2="340" y2="480" stroke="#3fb950" marker-end="url(#arr-green)"/>
+
+  <text x="60" y="475" text-anchor="middle" font-size="8" fill="#8b949e">Partitions</text>
+  <text x="130" y="475" text-anchor="middle" font-size="8" fill="#8b949e">PMs</text>
+  <text x="200" y="475" text-anchor="middle" font-size="8" fill="#8b949e">System</text>
+  <text x="270" y="475" text-anchor="middle" font-size="8" fill="#8b949e">Events</text>
+  <text x="340" y="475" text-anchor="middle" font-size="8" fill="#3fb950">default ✓</text>
+
+  <!-- default (fixed) -->
+  <rect x="310" y="480" width="80" height="26" rx="4" fill="var(--green-bg)" stroke="#3fb950"/>
+  <text x="350" y="497" text-anchor="middle" font-size="9" fill="#3fb950">delete all 3</text>
+
+  <!-- ─── Sub-Dispatcher Box ─── -->
+  <rect x="20" y="480" width="270" height="44" rx="6" fill="#161b22" stroke="#d29922" stroke-width="1.5"/>
+  <text x="155" y="500" text-anchor="middle" font-size="11" font-weight="600" fill="#d29922">Sub-Command Dispatcher</text>
+  <text x="155" y="514" text-anchor="middle" font-size="9" fill="#484f58">e.g. ProcessPartitions(), ProcessSystemCommands(), ...</text>
+
+  <!-- ─── STAGE 6: Sub-dispatcher outcomes ─── -->
+  <text x="155" y="544" text-anchor="middle" font-size="10" fill="#8b949e">switch(commandid()) — 3 outcomes:</text>
+
+  <!-- Outcome A: Success → Add to CList -->
+  <line x1="60" y1="524" x2="60" y2="570" stroke="#d29922" stroke-width="1.5" marker-end="url(#arr-yellow)"/>
+  <rect x="2" y="570" width="140" height="60" rx="6" fill="#161b22" stroke="#d29922"/>
+  <text x="72" y="588" text-anchor="middle" font-size="10" font-weight="600" fill="#d29922">SUCCESS</text>
+  <text x="72" y="602" text-anchor="middle" font-size="9" fill="#8b949e">CList::Add(cmdId,</text>
+  <text x="72" y="614" text-anchor="middle" font-size="9" fill="#8b949e">reqObj, gcpCmd)</text>
+
+  <!-- Outcome B: Cmd Creation Fail -->
+  <line x1="155" y1="524" x2="155" y2="570" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr-red)"/>
+  <rect x="95" y="570" width="140" height="60" rx="6" fill="var(--red-bg)" stroke="#f85149"/>
+  <text x="165" y="588" text-anchor="middle" font-size="10" font-weight="600" fill="#f85149">CMD FAIL</text>
+  <text x="165" y="602" text-anchor="middle" font-size="9" fill="#f85149">delete pcISOMReqObj</text>
+  <text x="165" y="614" text-anchor="middle" font-size="9" fill="#f85149">❌ pcISOMGcpCmd leaked</text>
+
+  <!-- Outcome C: NOT_SUPPORTED default -->
+  <line x1="260" y1="524" x2="260" y2="570" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr-green)"/>
+  <rect x="190" y="570" width="160" height="60" rx="6" fill="var(--green-bg)" stroke="#3fb950"/>
+  <text x="270" y="588" text-anchor="middle" font-size="10" font-weight="600" fill="#3fb950">NOT_SUPPORTED ✓</text>
+  <text x="270" y="602" text-anchor="middle" font-size="9" fill="#3fb950">delete all 3 objects</text>
+  <text x="270" y="614" text-anchor="middle" font-size="9" fill="#3fb950">(FIXED — 12 files)</text>
+
+  <!-- ─── Outcome A detail: what happens after CList::Add ─── -->
+  <line x1="72" y1="630" x2="72" y2="670" stroke="#8b949e" marker-end="url(#arr)"/>
+
+  <rect x="2" y="670" width="260" height="60" rx="6" fill="#161b22" stroke="#30363d"/>
+  <text x="132" y="690" text-anchor="middle" font-size="11" font-weight="600" fill="#f0f6fc">CList (50 slots)</text>
+  <text x="132" y="704" text-anchor="middle" font-size="10" fill="#bc8cff">m_pData  = pcISOMReqObj</text>
+  <text x="132" y="718" text-anchor="middle" font-size="10" fill="#bc8cff">m_pData2 = pcISOMGcpCmd</text>
+
+  <!-- pchPayload NOT stored -->
+  <rect x="280" y="676" width="170" height="36" rx="4" fill="var(--red-bg)" stroke="#f85149" stroke-dasharray="4"/>
+  <text x="365" y="694" text-anchor="middle" font-size="10" font-weight="600" fill="#f85149">pchPayload → NOWHERE</text>
+  <text x="365" y="706" text-anchor="middle" font-size="9" fill="#f85149">Not stored! LEAKED!</text>
+  <line x1="262" y1="700" x2="278" y2="694" stroke="#f85149" stroke-dasharray="3" marker-end="url(#arr-red)"/>
+
+  <!-- ─── STAGE 7: GCP executes command → callback ─── -->
+  <line x1="132" y1="730" x2="132" y2="760" stroke="#8b949e" marker-end="url(#arr)"/>
+  <text x="300" y="756" font-size="10" fill="#484f58">...GCP processes command asynchronously...</text>
+
+  <line x1="132" y1="760" x2="132" y2="790" stroke="#8b949e" marker-end="url(#arr)"/>
+
+  <rect x="20" y="790" width="280" height="44" rx="6" fill="#161b22" stroke="#3fb950"/>
+  <text x="160" y="810" text-anchor="middle" font-size="12" font-weight="600" fill="#f0f6fc">OnCmdRetval() callback</text>
+  <text x="160" y="826" text-anchor="middle" font-size="10" fill="#484f58">CISOMCmdInterface.cpp L959</text>
+
+  <!-- What OnCmdRetval does -->
+  <line x1="160" y1="834" x2="160" y2="866" stroke="#8b949e" marker-end="url(#arr)"/>
+  <rect x="30" y="866" width="290" height="70" rx="6" fill="#161b22" stroke="#30363d"/>
+  <text x="175" y="886" text-anchor="middle" font-size="10" fill="#3fb950">✓ CList::Get() + Remove()</text>
+  <text x="175" y="902" text-anchor="middle" font-size="10" fill="#3fb950">✓ PackReturnVal() → deletes pcISOMReqObj</text>
+  <text x="175" y="918" text-anchor="middle" font-size="10" fill="#3fb950">✓ delete pcISOMGcpCmd</text>
+  <text x="175" y="930" text-anchor="middle" font-size="10" fill="#f85149">❌ pchPayload — never freed here</text>
+
+  <!-- ─── ENTITY/CONFIG LEAK BOX ─── -->
+  <rect x="670" y="180" width="320" height="130" rx="8" fill="var(--red-bg)" stroke="#f85149" stroke-width="2"/>
+  <text x="830" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="#f85149">LEAK PATH: ENTITY / CONFIG</text>
+  <text x="830" y="224" text-anchor="middle" font-size="11" fill="#f0f6fc">m_pcInfoInterface == nullptr (ALWAYS)</text>
+  <text x="830" y="240" text-anchor="middle" font-size="11" fill="#f0f6fc">m_pcConfigInterface == nullptr (ALWAYS)</text>
+  <text x="830" y="260" text-anchor="middle" font-size="10" fill="#8b949e">RegisterInfoInterface() / RegisterConfigInterface()</text>
+  <text x="830" y="275" text-anchor="middle" font-size="10" fill="#8b949e">are NEVER called → pointer is always null</text>
+  <text x="830" y="296" text-anchor="middle" font-size="11" font-weight="600" fill="#3fb950">FIX: else { delete cISOMObj; delete[] pchPayLoad; }</text>
+
+  <!-- ─── RIGHT SIDE: Leak Summary ─── -->
+  <rect x="670" y="340" width="320" height="200" rx="8" fill="var(--surface)" stroke="#30363d"/>
+  <text x="830" y="365" text-anchor="middle" font-size="13" font-weight="700" fill="#f0f6fc">Object Lifecycle Summary</text>
+
+  <text x="690" y="392" font-size="11" fill="#58a6ff" font-weight="600">Allocation Point</text>
+  <text x="900" y="392" font-size="11" fill="#8b949e" font-weight="600">Where Freed?</text>
+
+  <text x="690" y="413" font-size="11" fill="#ffa657">pcISOMReqObj</text>
+  <text x="900" y="413" font-size="10" fill="#3fb950">OnCmdRetval → PackReturnVal</text>
+
+  <text x="690" y="433" font-size="11" fill="#ffa657">pcISOMGcpCmd</text>
+  <text x="900" y="433" font-size="10" fill="#3fb950">OnCmdRetval L987</text>
+
+  <text x="690" y="458" font-size="11" fill="#ffa657">pchPayload</text>
+  <text x="900" y="458" font-size="10" fill="#f85149" font-weight="600">❌ NEVER (on success path)</text>
+
+  <line x1="690" y1="470" x2="970" y2="470" stroke="#30363d"/>
+  <text x="690" y="490" font-size="11" fill="#d29922" font-weight="600">Result: Every successful ISOM COMMAND</text>
+  <text x="690" y="506" font-size="11" fill="#d29922">leaks the pchPayload char[] buffer</text>
+  <text x="690" y="526" font-size="10" fill="#8b949e">CList stores only 2 of 3 heap objects</text>
+
+  <!-- ─── 12 Sub-dispatchers box ─── -->
+  <rect x="670" y="570" width="320" height="180" rx="8" fill="var(--surface)" stroke="#3fb950"/>
+  <text x="830" y="594" text-anchor="middle" font-size="12" font-weight="700" fill="#3fb950">12 Fixed NOT_SUPPORTED Paths</text>
+
+  <text x="690" y="614" font-size="10" fill="#8b949e">ProcessSystemStorageCommands</text>
+  <text x="690" y="628" font-size="10" fill="#8b949e">ProcessPartitions</text>
+  <text x="690" y="642" font-size="10" fill="#8b949e">ProcessPartitionMemberCommands</text>
+  <text x="690" y="656" font-size="10" fill="#8b949e">ProcessInterfaceCommands</text>
+  <text x="690" y="670" font-size="10" fill="#8b949e">ProcessPeripheralScanCommands ×2</text>
+  <text x="690" y="684" font-size="10" fill="#8b949e">ProcessIpInterfacesCommands</text>
+
+  <text x="880" y="614" font-size="10" fill="#8b949e">ProcessDeviceMgmtPeripheralCmds</text>
+  <text x="880" y="628" font-size="10" fill="#8b949e">ProcessEventStreamCommands</text>
+  <text x="880" y="642" font-size="10" fill="#8b949e">ProcessSystemCommands</text>
+  <text x="880" y="656" font-size="10" fill="#8b949e">ProcessUserMgmt...Identifiers</text>
+  <text x="880" y="670" font-size="10" fill="#8b949e">ProcessUserMgmt...ActiveSess</text>
+
+  <text x="830" y="740" text-anchor="middle" font-size="11" fill="#3fb950" font-weight="600">All now: delete gcpCmd + reqObj + payload</text>
+
+  <!-- ─── Remaining Issues Box ─── -->
+  <rect x="670" y="780" width="320" height="120" rx="8" fill="var(--yellow-bg)" stroke="#d29922" stroke-width="2"/>
+  <text x="830" y="804" text-anchor="middle" font-size="13" font-weight="700" fill="#d29922">⚠ Remaining Leaks</text>
+  <text x="690" y="826" font-size="11" fill="#f0f6fc">1. pchPayload on every SUCCESS path</text>
+  <text x="700" y="842" font-size="10" fill="#8b949e">CList::Add() doesn't store pchPayload</text>
+  <text x="690" y="862" font-size="11" fill="#f0f6fc">2. pcISOMGcpCmd on CMD FAIL paths</text>
+  <text x="700" y="878" font-size="10" fill="#8b949e">Sub-dispatchers only delete pcISOMReqObj</text>
+  <text x="690" y="896" font-size="10" fill="#d29922">→ These need separate fixes</text>
+
+  <!-- Connecting arrows to remaining issues -->
+  <path d="M 72 630 Q 72 650 400 650 Q 668 650 668 798" fill="none" stroke="#d29922" stroke-dasharray="5" marker-end="url(#arr-yellow)"/>
+
+</svg>
+</div>
+</div>
+
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<!-- TAB 1: LEAK PATHS DETAIL                                       -->
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<div class="panel" id="panel-1">
+
+<h2 style="color:var(--bright); margin-bottom:16px;">All Identified Leak Paths</h2>
+
+<div class="cards">
+  <div class="card" style="border-top:3px solid var(--red)">
+    <div class="label">Total Leak Sites Found</div>
+    <div class="value" style="color:var(--red)">19</div>
+    <div class="detail">Across 14 source files</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--green)">
+    <div class="label">Sites Fixed</div>
+    <div class="value" style="color:var(--green)">17</div>
+    <div class="detail">5 fix categories applied</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--yellow)">
+    <div class="label">Remaining</div>
+    <div class="value" style="color:var(--yellow)">2</div>
+    <div class="detail">pchPayload + CMD FAIL paths</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--blue)">
+    <div class="label">Primary Leak Object</div>
+    <div class="value" style="color:var(--blue);font-size:16px">IsomRequestObject</div>
+    <div class="detail">Contains protobuf ExtensionSet → 94K D_LiveBytes/snap</div>
+  </div>
+</div>
+
+<table class="path-table">
+<thead>
+<tr>
+  <th>#</th><th>Leak Category</th><th>Location</th><th>What Leaks</th><th>Trigger Condition</th><th>Status</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+  <td>1</td>
+  <td class="mono">ForwardReqToInterfaces<br>ENTITY path</td>
+  <td class="mono">CISOMAdaptor.cpp<br>L589</td>
+  <td><span style="color:var(--red)">cISOMObj + pchPayLoad</span></td>
+  <td>m_pcInfoInterface == nullptr<br>(ALWAYS — never registered)</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>2</td>
+  <td class="mono">ForwardReqToInterfaces<br>CONFIG path</td>
+  <td class="mono">CISOMAdaptor.cpp<br>L607</td>
+  <td><span style="color:var(--red)">cISOMObj + pchPayLoad</span></td>
+  <td>m_pcConfigInterface == nullptr<br>(ALWAYS — never registered)</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>3</td>
+  <td class="mono">ForwardReqToInterfaces<br>CUSTOM path</td>
+  <td class="mono">CISOMAdaptor.cpp<br>L633</td>
+  <td><span style="color:var(--red)">cISOMObj + pchPayLoad</span></td>
+  <td>m_pcCommandInterface == nullptr</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>4</td>
+  <td class="mono">ForwardReqToInterfaces<br>!has_objecttype()</td>
+  <td class="mono">CISOMAdaptor.cpp<br>L664</td>
+  <td><span style="color:var(--red)">cISOMObj + pchPayLoad</span></td>
+  <td>objecttype not present in protobuf</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>5</td>
+  <td class="mono">Process() default case</td>
+  <td class="mono">CISOMCmdInterface.cpp<br>L488</td>
+  <td><span style="color:var(--red)">All 3 objects</span></td>
+  <td>Unrecognized entity type</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>6</td>
+  <td class="mono">Process()<br>FillCommandObj fail</td>
+  <td class="mono">CISOMCmdInterface.cpp<br>L500</td>
+  <td><span style="color:var(--red)">All 3 + deadlock</span></td>
+  <td>FillCommandObjFromISOMReq fails</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr>
+  <td>7</td>
+  <td class="mono">ProcessObjectEditingConfig<br>error paths</td>
+  <td class="mono">CISOMCmdInterface.cpp<br>L529+</td>
+  <td><span style="color:var(--red)">pcISOMGcpCmd + pcISOMReqObj + payload</span></td>
+  <td>Multiple error branches</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr style="background:rgba(63,185,80,0.04)">
+  <td colspan="6" style="color:var(--green); font-weight:600; padding:8px 12px;">12 Sub-Command NOT_SUPPORTED Defaults (all FIXED)</td>
+</tr>
+<tr>
+  <td>8-19</td>
+  <td class="mono">default: SetCommandSupport<br>(ISOM_GCP_CMD_NOT_SUPPORTED)</td>
+  <td class="mono">12 files across<br>Commands/ subdirs</td>
+  <td><span style="color:var(--red)">pcISOMGcpCmd + pcISOMReqObj + pchPayload</span></td>
+  <td>Unrecognized sub-command ID</td>
+  <td class="status-fixed">✓ FIXED (12/12)</td>
+</tr>
+
+<tr>
+  <td>-</td>
+  <td class="mono">delete[] mismatch</td>
+  <td class="mono">IISOMReq.cpp L193</td>
+  <td><span style="color:var(--red)">Heap corruption (UB)</span></td>
+  <td>delete vs delete[] on char array</td>
+  <td class="status-fixed">✓ FIXED</td>
+</tr>
+
+<tr style="background:rgba(210,153,34,0.06)">
+  <td colspan="6" style="color:var(--yellow); font-weight:600; padding:8px 12px;">Remaining Unfixed Leaks</td>
+</tr>
+
+<tr>
+  <td>A</td>
+  <td class="mono">SUCCESS path<br>pchPayload never freed</td>
+  <td class="mono">All sub-dispatchers<br>(ProcessPartitions, etc.)</td>
+  <td><span style="color:var(--yellow)">pchPayload char[]</span></td>
+  <td><b>Every successful command</b><br>CList stores only reqObj + gcpCmd</td>
+  <td class="status-remaining">⚠ REMAINING</td>
+</tr>
+
+<tr>
+  <td>B</td>
+  <td class="mono">CMD creation fail<br>pcISOMGcpCmd not freed</td>
+  <td class="mono">Sub-dispatchers<br>(ProcessPartitions, etc.)</td>
+  <td><span style="color:var(--yellow)">pcISOMGcpCmd</span></td>
+  <td>GetPartitionStatus() etc. returns FAIL</td>
+  <td class="status-remaining">⚠ REMAINING</td>
+</tr>
+
+</tbody>
+</table>
+
+<div class="callout callout-yellow">
+  <b>⚠ Leak A is the biggest remaining issue.</b> Every successful ISOM COMMAND-type request leaks pchPayload because CList::Add() only stores 2 pointers (pcISOMReqObj, pcISOMGcpCmd). The payload buffer is lost. Fix options: (1) store pchPayload in CList, (2) free pchPayload in each sub-dispatcher after use, or (3) add a 3rd slot to CList::Add().
+</div>
+
+</div>
+
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<!-- TAB 2: STEP-THROUGH                                            -->
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<div class="panel" id="panel-2">
+
+<h2 style="color:var(--bright); margin-bottom:8px;">Interactive Step-Through: ISOM Request Lifecycle</h2>
+<p style="color:var(--dim); font-size:13px; margin-bottom:16px;">Click each step to see the code, heap state, and what happens to the 3 allocated objects.</p>
+
+<div class="stepper" id="stepper"></div>
+
+<div class="obj-tracker" id="obj-tracker"></div>
+
+<div class="step-display" id="step-display"></div>
+</div>
+
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<!-- TAB 3: FIX SUMMARY                                             -->
+<!-- ═════════════════════════════════════════════════════════════════ -->
+<div class="panel" id="panel-3">
+
+<h2 style="color:var(--bright); margin-bottom:16px;">Applied Fixes — Complete Summary</h2>
+
+<div class="cards">
+  <div class="card" style="border-top:3px solid var(--green)">
+    <div class="label">Files Modified</div>
+    <div class="value" style="color:var(--green)">14</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--green)">
+    <div class="label">Individual Leak Sites Fixed</div>
+    <div class="value" style="color:var(--green)">17</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--yellow)">
+    <div class="label">Deadlocks Fixed</div>
+    <div class="value" style="color:var(--yellow)">1</div>
+    <div class="detail">mpMutex->Post() on fail path</div>
+  </div>
+  <div class="card" style="border-top:3px solid var(--orange)">
+    <div class="label">UB Fixed</div>
+    <div class="value" style="color:var(--orange)">1</div>
+    <div class="detail">delete → delete[] mismatch</div>
+  </div>
+</div>
+
+<div class="code-section">
+<h3>Fix #1: ForwardReqToInterfaces — null interface cleanup <span class="file">CISOMAdaptor.cpp</span> <span class="badge badge-fix">FIXED</span></h3>
+<div class="callout callout-blue">
+  <b>Root Cause:</b> RegisterInfoInterface() and RegisterConfigInterface() are <b>never called</b> anywhere in the codebase. Both pointers are permanently nullptr. Every ENTITY and CONFIG request silently falls through, leaking IsomRequestObject + pchPayLoad. This is the #1 leak by volume — each IsomRequestObject contains a protobuf ExtensionSet with ~17-byte float allocations that fragment the heap.
+</div>
+<pre>
+<span class="cmt">// ENTITY case — before fix:</span>
+<span class="kw">if</span>(<span class="null">nullptr</span> != m_pcInfoInterface)
+{
+   m_pcInfoInterface-><span class="fn">Process</span>(cISOMObj, pchPayLoad);
+}
+<span class="cmt">// ← nothing here! cISOMObj + pchPayLoad leaked</span>
+
+<span class="cmt">// After fix:</span>
+<span class="kw">if</span>(<span class="null">nullptr</span> != m_pcInfoInterface)
+{
+   m_pcInfoInterface-><span class="fn">Process</span>(cISOMObj, pchPayLoad);
+}
+<span class="hl-fix"><span class="kw">else</span>
+{
+   <span class="kw">delete</span> cISOMObj;
+   cISOMObj = <span class="null">nullptr</span>;
+   <span class="kw">if</span>(nPayLoadSize > <span class="num">0</span>) { <span class="kw">delete</span> [] pchPayLoad; pchPayLoad = <span class="null">nullptr</span>; }
+}</span>
+</pre>
+</div>
+
+<div class="code-section">
+<h3>Fix #2: Process() — default case + FillCommandObj failure <span class="file">CISOMCmdInterface.cpp</span> <span class="badge badge-fix">FIXED</span></h3>
+<pre>
+<span class="cmt">// default: case — before fix:</span>
+<span class="kw">default</span>:
+   <span class="kw">break</span>; <span class="cmt">// ← leaked all 3 objects</span>
+
+<span class="cmt">// After fix:</span>
+<span class="kw">default</span>:
+{
+<span class="hl-fix">   <span class="kw">delete</span> <span class="ptr">pcISOMGcpCmd</span>;  pcISOMGcpCmd = <span class="null">nullptr</span>;
+   <span class="kw">delete</span> <span class="ptr">pcISOMReqObj</span>;  pcISOMReqObj = <span class="null">nullptr</span>;
+   <span class="kw">if</span>(<span class="null">nullptr</span> != pchPayload) { <span class="kw">delete</span> [] pchPayload; pchPayload = <span class="null">nullptr</span>; }</span>
+}
+<span class="kw">break</span>;
+
+<span class="cmt">// FillCommandObjFromISOMReq failure — before fix:</span>
+<span class="kw">else</span>  <span class="cmt">// ← fell through with mutex held! DEADLOCK + leak</span>
+
+<span class="cmt">// After fix:</span>
+<span class="kw">else</span>
+{
+<span class="hl-fix">   mpMutex-><span class="fn">Post</span>();  <span class="cmt">// release mutex first!</span>
+   <span class="kw">delete</span> <span class="ptr">pcISOMGcpCmd</span>;  <span class="kw">delete</span> <span class="ptr">pcISOMReqObj</span>;
+   <span class="kw">if</span>(<span class="null">nullptr</span> != pchPayload) { <span class="kw">delete</span> [] pchPayload; }</span>
+}
+</pre>
+</div>
+
+<div class="code-section">
+<h3>Fix #3: delete vs delete[] mismatch <span class="file">IISOMReq.cpp</span> <span class="badge badge-fix">FIXED</span></h3>
+<pre>
+<span class="cmt">// Before:</span>
+<span class="hl-leak"><span class="kw">delete</span> pchSendBuffer;</span>  <span class="cmt">// ← UB: array allocated with new char[]</span>
+
+<span class="cmt">// After:</span>
+<span class="hl-fix"><span class="kw">delete</span> [] pchSendBuffer;</span>
+</pre>
+</div>
+
+<div class="code-section">
+<h3>Fix #4: ProcessObjectEditingConfig — all error paths <span class="file">CISOMCmdInterface.cpp</span> <span class="badge badge-fix">FIXED</span></h3>
+<div class="callout callout-blue">Complete rewrite of function's error handling. Added cleanup on every early return: pcISOMGcpCmd null, Send() fail, nRetVal != SUCCESS, pCMD null, factory fail. pchPayload always freed at end.</div>
+</div>
+
+<div class="code-section">
+<h3>Fix #5: 12 Sub-command NOT_SUPPORTED defaults <span class="file">12 files</span> <span class="badge badge-fix">FIXED</span></h3>
+<pre>
+<span class="cmt">// Before (identical in all 12 files):</span>
+<span class="kw">default</span>:
+   pcISOMGcpCmd-><span class="fn">SetCommandSupport</span>(ISOM_GCP_CMD_NOT_SUPPORTED);
+   <span class="kw">break</span>; <span class="cmt">// ← all 3 objects leaked</span>
+
+<span class="cmt">// After (identical pattern in all 12 files):</span>
+<span class="kw">default</span>:
+   pcISOMGcpCmd-><span class="fn">SetCommandSupport</span>(ISOM_GCP_CMD_NOT_SUPPORTED);
+<span class="hl-fix">   <span class="kw">delete</span> <span class="ptr">pcISOMGcpCmd</span>;  pcISOMGcpCmd = <span class="null">nullptr</span>;
+   <span class="kw">delete</span> <span class="ptr">pcISOMReqObj</span>;  pcISOMReqObj = <span class="null">nullptr</span>;
+   <span class="kw">if</span>(<span class="null">nullptr</span> != pchPayload)
+   {
+      <span class="kw">delete</span> [] pchPayload;  pchPayload = <span class="null">nullptr</span>;
+   }</span>
+   <span class="kw">break</span>;
+</pre>
+</div>
+
+<div class="callout callout-yellow" style="margin-top:24px">
+  <b>⚠ Remaining Unfixed Leaks:</b><br>
+  <b>A.</b> <code>pchPayload</code> on SUCCESS path — CList::Add() stores only pcISOMReqObj + pcISOMGcpCmd. The payload char[] is orphaned after every successful command. OnCmdRetval() never frees it.<br>
+  <b>B.</b> <code>pcISOMGcpCmd</code> on CMD FAIL paths — when e.g. GetPartitionStatus() returns FAIL, sub-dispatchers delete pcISOMReqObj but not pcISOMGcpCmd.<br>
+  <b>These require architectural changes</b> (add 3rd pointer to CList, or free pchPayload in each sub-dispatcher success branch).
+</div>
+
+</div>
+
+<script>
+// ─── Tab Switching ───
+function showTab(n) {
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', i===n));
+  document.querySelectorAll('.panel').forEach((p,i) => p.classList.toggle('active', i===n));
+  if (n === 2 && !stepperInit) initStepper();
+}
+
+// ─── Interactive Stepper ───
+let stepperInit = false;
+const steps = [
+  {
+    title: "1. ISOM Message Arrives",
+    cls: "",
+    objects: { req: "pending", payload: "pending", cmd: "pending" },
+    html: `
+      <div class="callout callout-blue">
+        <b>Eagle_Isom</b> receives a protobuf-encoded ISOM request via websocket and calls <code>CISOMAdaptor::Parse(buffer, size)</code>.
+        <br>No heap objects exist yet — the raw byte buffer is on the stack or owned by the caller.
+      </div>
+      <pre><span class="type">int</span> <span class="fn">CISOMAdaptor::Parse</span>(<span class="type">unsigned char</span> *pBuffer, <span class="type">int</span> Size)
+{
+   <span class="kw">if</span> ( (Size > <span class="num">0</span>) && (<span class="null">nullptr</span> != pBuffer) )
+   {
+      <span class="kw">return</span> <span class="fn">ForwardReqToInterfaces</span>(pBuffer);  <span class="cmt">// → enter the leak zone</span>
+   }
+   <span class="kw">return</span> FAIL;
+}</pre>`
+  },
+  {
+    title: "2. Alloc: IsomRequestObject",
+    cls: "",
+    objects: { req: "alive", payload: "pending", cmd: "pending" },
+    html: `
+      <div class="callout callout-blue">
+        <b>ForwardReqToInterfaces</b> deserializes the protobuf into a heap-allocated <b>IsomRequestObject</b>. This object contains a <code>DomainObject</code> with nested <code>URI</code>, plus a protobuf <code>ExtensionSet</code> that internally allocates ~17 bytes per float field via <code>ExtensionSet::GetFloat()</code>.
+      </div>
+      <pre><span class="hl-alloc"><span class="ptr">cISOMObj</span> = <span class="kw">new</span> <span class="type">IsomRequestObject</span>();  <span class="cmt">// ← ALLOCATION ①</span></span>
+<span class="kw">if</span>(<span class="null">nullptr</span> == cISOMObj) <span class="kw">return</span> FAIL;
+
+<span class="kw">if</span> ( !cISOMObj-><span class="fn">ParseFromArray</span>(pchData + mHeaderSize, nHeaderSizeReceived) )
+{
+   <span class="kw">delete</span> cISOMObj;  <span class="cmt">// clean exit on parse fail ✓</span>
+   <span class="kw">return</span> FAIL;
+}
+<span class="cmt">// cISOMObj now holds deserialized protobuf with ExtensionSet internals</span></pre>`
+  },
+  {
+    title: "3. Alloc: pchPayLoad",
+    cls: "",
+    objects: { req: "alive", payload: "alive", cmd: "pending" },
+    html: `
+      <div class="callout callout-blue">
+        If the request has a payload, a <b>char[]</b> buffer is heap-allocated and the payload bytes are memcpy'd into it.
+      </div>
+      <pre><span class="type">int</span> nPayLoadSize = (<span class="type">int</span>)cISOMObj-><span class="fn">payloadsize</span>();
+<span class="kw">if</span>(nPayLoadSize > <span class="num">0</span>)
+{
+   <span class="hl-alloc"><span class="ptr">pchPayLoad</span> = <span class="kw">new</span> <span class="type">char</span>[nPayLoadSize+<span class="num">1</span>];  <span class="cmt">// ← ALLOCATION ②</span></span>
+   <span class="type">int</span> nTotalHeaders = cMsgHeaderSize.<span class="fn">ByteSize</span>() + cISOMObj-><span class="fn">ByteSize</span>();
+   <span class="fn">memcpy</span>(&pchPayLoad[<span class="num">0</span>], &pchData[nTotalHeaders], nPayLoadSize);
+}
+<span class="cmt">// Two heap objects now live: cISOMObj + pchPayLoad</span></pre>`
+  },
+  {
+    title: "4. Dispatch: objecttype()",
+    cls: "",
+    objects: { req: "alive", payload: "alive", cmd: "pending" },
+    html: `
+      <div class="callout callout-blue">
+        <b>ForwardReqToInterfaces</b> switches on <code>objecttype()</code> to route the request. Ownership of both objects is <b>transferred</b> to the called function — ForwardReqToInterfaces does NOT delete them after the call returns.
+      </div>
+      <pre><span class="kw">switch</span>(((const <span class="type">DomainObject</span>)(cISOMObj-><span class="fn">domainobj</span>())).<span class="fn">objecttype</span>())
+{
+   <span class="kw">case</span> COMMAND:  <span class="cmt">// → m_pcCommandInterface->Process()</span>
+      <span class="hl-transfer">m_pcCommandInterface-><span class="fn">Process</span>(cISOMObj, pchPayLoad);</span>
+      <span class="kw">break</span>;
+   <span class="kw">case</span> ENTITY:   <span class="cmt">// → m_pcInfoInterface->Process()</span>
+      <span class="hl-leak"><span class="kw">if</span>(<span class="null">nullptr</span> != m_pcInfoInterface)  <span class="cmt">// ALWAYS FALSE!</span>
+         m_pcInfoInterface-><span class="fn">Process</span>(cISOMObj, pchPayLoad);
+      <span class="cmt">// ← LEAK! no else branch (before fix)</span></span>
+      <span class="kw">break</span>;
+   <span class="kw">case</span> CONFIG:   <span class="cmt">// → m_pcConfigInterface->Process()</span>
+      <span class="hl-leak"><span class="kw">if</span>(<span class="null">nullptr</span> != m_pcConfigInterface)  <span class="cmt">// ALWAYS FALSE!</span>
+         ...
+      <span class="cmt">// ← LEAK! (before fix)</span></span>
+      <span class="kw">break</span>;
+   <span class="kw">case</span> CUSTOM:   <span class="cmt">// → ProcessObjectEditingConfig()</span>
+      ...
+}</pre>`
+  },
+  {
+    title: "5. ENTITY/CONFIG → LEAK!",
+    cls: "leak",
+    objects: { req: "leaked", payload: "leaked", cmd: "pending" },
+    html: `
+      <div class="callout callout-red">
+        <b>THE PRIMARY LEAK:</b> m_pcInfoInterface and m_pcConfigInterface are <b>ALWAYS nullptr</b> because RegisterInfoInterface() and RegisterConfigInterface() are never called anywhere in the codebase. The <code>if(nullptr != ptr)</code> check fails, the code falls through to <code>break</code>, and <b>both cISOMObj and pchPayLoad are orphaned on the heap</b>.
+        <br><br>
+        <b>Impact:</b> Each IsomRequestObject contains a protobuf ExtensionSet. When the object leaks, ExtensionSet's internal ~17-byte float allocations also leak. Over 326 minutes, this accumulated to <b>510,588 live objects</b>, <b>8.7 MB raw + 56 MB with fragmentation</b>.
+      </div>
+      <pre><span class="cmt">// What happens on ENTITY path:</span>
+<span class="kw">case</span> ENTITY:
+   <span class="kw">if</span>(<span class="null">nullptr</span> != m_pcInfoInterface)  <span class="cmt">// FALSE — pointer is ALWAYS null</span>
+   {
+      m_pcInfoInterface-><span class="fn">Process</span>(cISOMObj, pchPayLoad);  <span class="cmt">// never reached</span>
+   }
+   <span class="hl-leak"><span class="cmt">// NO ELSE BRANCH → cISOMObj and pchPayLoad are LEAKED</span>
+   <span class="cmt">// They drift into the void. malloc_track sees them grow forever.</span></span>
+   <span class="kw">break</span>;  <span class="cmt">// function returns, pointers lost</span></pre>
+      <div class="callout callout-green" style="margin-top:8px">
+        <b>Fix applied:</b> Added <code>else { delete cISOMObj; delete[] pchPayLoad; }</code> on all 3 null-interface paths + has_objecttype() false path.
+      </div>`
+  },
+  {
+    title: "6. COMMAND → Process()",
+    cls: "",
+    objects: { req: "alive", payload: "alive", cmd: "pending" },
+    html: `
+      <div class="callout callout-blue">
+        On the COMMAND path, ownership of cISOMObj + pchPayLoad is transferred to <b>CISOMCmdInterface::Process()</b>. This function allocates a <b>third</b> heap object: CISOMGCPCommandObjects.
+      </div>
+      <pre><span class="type">int</span> <span class="fn">CISOMCmdInterface::Process</span>(<span class="type">IsomRequestObject</span> *pcISOMReqObj, <span class="type">char</span> *pchPayload)
+{
+   <span class="type">int</span> nRetVal = FAIL;
+   <span class="hl-alloc"><span class="type">CISOMGCPCommandObjects</span> *pcISOMGcpCmd = <span class="kw">new</span> <span class="type">CISOMGCPCommandObjects</span>();  <span class="cmt">// ← ALLOCATION ③</span></span>
+   
+   nRetVal = <span class="fn">FillCommandObjFromISOMReq</span>(pcISOMReqObj, pcISOMGcpCmd);
+   mpMutex-><span class="fn">Wait</span>();
+   
+   <span class="kw">if</span>(nRetVal == SUCCESS)
+   {
+      <span class="kw">switch</span>(pcISOMGcpCmd-><span class="fn">GetEntityType</span>())
+      {
+         <span class="cmt">// 25+ entity cases → sub-dispatchers</span>
+         <span class="kw">case</span> AC_s_Partitions:  nRetVal = <span class="fn">ProcessPartitions</span>(...);
+         <span class="kw">case</span> AC_s_PMs:         nRetVal = <span class="fn">ProcessPartitionMemberCommands</span>(...);
+         <span class="kw">case</span> IsomEntityType_System:  nRetVal = <span class="fn">ProcessSystemCommands</span>(...);
+         <span class="cmt">// ... etc ...</span>
+         <span class="kw">default</span>: <span class="hl-fix"><span class="kw">delete</span> all 3;</span>  <span class="cmt">// ← FIXED</span>
+      }
+      mpMutex-><span class="fn">Post</span>();
+   }
+}</pre>`
+  },
+  {
+    title: "7. Sub-dispatcher: SUCCESS",
+    cls: "",
+    objects: { req: "alive", payload: "leaked", cmd: "alive" },
+    html: `
+      <div class="callout callout-yellow">
+        <b>On SUCCESS:</b> The sub-dispatcher (e.g. ProcessPartitions) asks CISOMGCPCommandObjects to create a GCP command, then stores pcISOMReqObj + pcISOMGcpCmd in CList for later callback. But <b>pchPayload is NOT stored</b> — CList only has 2 pointer slots.
+      </div>
+      <pre><span class="kw">case</span> Honeywell::Security::ISOM::Partitions::state:
+   nRetVal = pcISOMGcpCmd-><span class="fn">GetPartitionStatus</span>(<span class="kw">this</span>, &nCommandId, nSessionId);
+   <span class="kw">if</span> (SUCCESS == nRetVal)
+   {
+      <span class="hl-transfer">m_pcISOMReqList-><span class="fn">Add</span>(nCommandId, pcISOMReqObj, pcISOMGcpCmd);</span>
+      <span class="cmt">// ↑ CList stores: m_pData = pcISOMReqObj, m_pData2 = pcISOMGcpCmd</span>
+      <span class="cmt">//                  m_nUniqueRecordId = nCommandId</span>
+      <span class="hl-leak"><span class="cmt">// ↑ pchPayload is NOT stored anywhere! It's LOST after this return.</span></span>
+   }
+   <span class="kw">break</span>;
+
+<span class="cmt">// CList structure — only 2 pointer slots:</span>
+<span class="kw">typedef struct</span> stRecord {
+   <span class="type">void</span>* m_pData;              <span class="cmt">// pcISOMReqObj</span>
+   <span class="type">void</span>* m_pData2;             <span class="cmt">// pcISOMGcpCmd</span>
+   <span class="type">int</span>   m_nUniqueRecordId;    <span class="cmt">// commandId</span>
+   <span class="cmt">// ← NO slot for pchPayload!</span>
+} Record;</pre>
+      <div class="callout callout-red" style="margin-top:8px">
+        <b>⚠ Unfixed leak:</b> pchPayload is leaked on EVERY successful command. This requires adding a 3rd pointer slot to CList or freeing pchPayload in each sub-dispatcher after use.
+      </div>`
+  },
+  {
+    title: "8. Sub-dispatcher: NOT_SUPPORTED",
+    cls: "fix",
+    objects: { req: "freed", payload: "freed", cmd: "freed" },
+    html: `
+      <div class="callout callout-green">
+        <b>FIXED:</b> When a sub-dispatcher hits an unrecognized command ID, all 3 objects are now properly cleaned up. Previously, only <code>SetCommandSupport(NOT_SUPPORTED)</code> was called with no cleanup.
+      </div>
+      <pre><span class="cmt">// Before fix (all 12 files):</span>
+<span class="kw">default</span>:
+   pcISOMGcpCmd-><span class="fn">SetCommandSupport</span>(ISOM_GCP_CMD_NOT_SUPPORTED);
+   <span class="hl-leak"><span class="kw">break</span>;  <span class="cmt">// ← leaked pcISOMGcpCmd + pcISOMReqObj + pchPayload</span></span>
+
+<span class="cmt">// After fix:</span>
+<span class="kw">default</span>:
+   pcISOMGcpCmd-><span class="fn">SetCommandSupport</span>(ISOM_GCP_CMD_NOT_SUPPORTED);
+   <span class="hl-fix"><span class="kw">delete</span> pcISOMGcpCmd;   pcISOMGcpCmd = <span class="null">nullptr</span>;
+   <span class="kw">delete</span> pcISOMReqObj;   pcISOMReqObj = <span class="null">nullptr</span>;
+   <span class="kw">if</span>(<span class="null">nullptr</span> != pchPayload)
+   {
+      <span class="kw">delete</span> [] pchPayload;  pchPayload = <span class="null">nullptr</span>;
+   }</span>
+   <span class="kw">break</span>;</pre>`
+  },
+  {
+    title: "9. Callback: OnCmdRetval",
+    cls: "",
+    objects: { req: "freed", payload: "leaked", cmd: "freed" },
+    html: `
+      <div class="callout callout-blue">
+        After GCP processes the command asynchronously, <b>OnCmdRetval()</b> fires. It retrieves the stored objects from CList, sends the response, and cleans up. But it <b>can only clean up what CList stored</b> — reqObj and gcpCmd. pchPayload was already lost.
+      </div>
+      <pre><span class="kw">void</span> <span class="fn">CISOMCmdInterface::OnCmdRetval</span>(<span class="type">GCPCommand</span> *pCommand,
+                                       <span class="type">unsigned int</span> retval,
+                                       <span class="type">GCPSLKeyValueList</span> *pData)
+{
+   <span class="type">IsomRequestObject</span> *pcReqISOMObj = <span class="null">nullptr</span>;
+   <span class="type">CISOMGCPCommandObjects</span> *pcISOMGcpCmd = <span class="null">nullptr</span>;
+   
+   mpMutex-><span class="fn">Wait</span>();
+   nRet = m_pcISOMReqList-><span class="fn">Get</span>(pCommand-><span class="fn">GetUID</span>(),
+                                (<span class="type">void</span>**)&pcReqISOMObj,     <span class="cmt">// ← retrieved from CList</span>
+                                (<span class="type">void</span>**)&pcISOMGcpCmd);    <span class="cmt">// ← retrieved from CList</span>
+   <span class="kw">if</span>(SUCCESS == nRet)
+   {
+      m_pcISOMReqList-><span class="fn">Remove</span>(pcReqISOMObj);
+      nRet = <span class="fn">PackReturnVal</span>(pcReqISOMObj, pcISOMGcpCmd, retval, pData);
+      <span class="cmt">// ↑ PackReturnVal → sends response → deletes pcISOMReqObj inside</span>
+      
+      <span class="hl-fix"><span class="kw">delete</span> pcISOMGcpCmd;  <span class="cmt">// ✓ cleaned up</span></span>
+      pcISOMGcpCmd = <span class="null">nullptr</span>;
+      <span class="hl-leak"><span class="cmt">// ← pchPayload? NEVER referenced. Already lost at step 7.</span></span>
+   }
+   mpMutex-><span class="fn">Post</span>();
+}</pre>`
+  }
+];
+
+function initStepper() {
+  stepperInit = true;
+  const container = document.getElementById('stepper');
+  steps.forEach((s, i) => {
+    const btn = document.createElement('div');
+    btn.className = 'step-btn ' + s.cls;
+    btn.textContent = s.title;
+    btn.onclick = () => showStep(i);
+    container.appendChild(btn);
+  });
+  showStep(0);
+}
+
+function showStep(idx) {
+  document.querySelectorAll('.step-btn').forEach((b,i) => b.classList.toggle('active', i===idx));
+  const s = steps[idx];
+  document.getElementById('step-display').innerHTML = s.html;
+
+  // Object tracker
+  const names = { req: 'IsomRequestObject*', payload: 'char* pchPayload', cmd: 'CISOMGCPCommandObjects*' };
+  const labels = { pending: 'Not yet allocated', alive: 'LIVE on heap', freed: 'Properly deleted', leaked: 'LEAKED — never freed' };
+  let html = '';
+  for (const [key, status] of Object.entries(s.objects)) {
+    html += `<div class="obj-card ${status}"><div class="obj-name">${names[key]}</div><div class="obj-status">${labels[status]}</div></div>`;
+  }
+  document.getElementById('obj-tracker').innerHTML = html;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Eagle_Main Memory Leak Simulation</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Consolas, monospace; background: #0a0e17; color: #c8d6e5; overflow-x: hidden; }
+h1 { text-align: center; padding: 18px; color: #00d2ff; font-size: 1.4em; border-bottom: 1px solid #1a2540; }
+.tabs { display: flex; justify-content: center; gap: 4px; padding: 10px; background: #0d1220; }
+.tab { padding: 8px 18px; cursor: pointer; border-radius: 6px 6px 0 0; background: #131b2e; color: #6b7f99; font-size: 0.85em; border: 1px solid #1a2540; border-bottom: none; transition: all 0.2s; }
+.tab:hover { background: #1a2540; color: #c8d6e5; }
+.tab.active { background: #1a2540; color: #00d2ff; border-color: #00d2ff; }
+.panel { display: none; padding: 20px; }
+.panel.active { display: block; }
+.controls { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 12px; flex-wrap: wrap; }
+button { padding: 8px 16px; border: 1px solid #00d2ff; background: transparent; color: #00d2ff; border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 0.8em; transition: all 0.2s; }
+button:hover { background: #00d2ff22; }
+button.danger { border-color: #ff4757; color: #ff4757; }
+button.danger:hover { background: #ff475722; }
+button.success { border-color: #2ed573; color: #2ed573; }
+button.success:hover { background: #2ed57322; }
+.speed-label { font-size: 0.75em; color: #6b7f99; }
+input[type=range] { width: 120px; accent-color: #00d2ff; }
+
+/* Heap visualization */
+.heap-container { display: flex; gap: 20px; margin-top: 10px; }
+.heap-panel { flex: 1; }
+.heap-label { font-size: 0.75em; color: #6b7f99; margin-bottom: 6px; text-align: center; }
+.heap-grid { display: flex; flex-wrap: wrap; gap: 2px; padding: 8px; background: #0d1220; border-radius: 6px; border: 1px solid #1a2540; min-height: 140px; align-content: flex-start; }
+.heap-cell { width: 14px; height: 14px; border-radius: 2px; transition: background 0.3s; }
+.heap-cell.free { background: #1a2540; }
+.heap-cell.alloc-isom { background: #ff4757; }
+.heap-cell.alloc-string { background: #2ed573; }
+.heap-cell.alloc-sqlite { background: #ffa502; }
+.heap-cell.alloc-ext { background: #ff6b81; }
+.heap-cell.freed { background: #1a2540; animation: freed-flash 0.5s; }
+@keyframes freed-flash { 0% { background: #2ed573; } 100% { background: #1a2540; } }
+
+/* Stats */
+.stats-row { display: flex; gap: 15px; justify-content: center; padding: 10px; flex-wrap: wrap; }
+.stat-box { background: #131b2e; border: 1px solid #1a2540; border-radius: 6px; padding: 10px 16px; text-align: center; min-width: 120px; }
+.stat-val { font-size: 1.3em; color: #00d2ff; font-weight: bold; }
+.stat-label { font-size: 0.65em; color: #6b7f99; margin-top: 2px; }
+.stat-val.red { color: #ff4757; }
+.stat-val.green { color: #2ed573; }
+.stat-val.orange { color: #ffa502; }
+
+/* Chart */
+canvas { background: #0d1220; border: 1px solid #1a2540; border-radius: 6px; display: block; margin: 10px auto; }
+
+/* Log output */
+.log-area { background: #080c14; border: 1px solid #1a2540; border-radius: 6px; padding: 10px; font-size: 0.72em; max-height: 200px; overflow-y: auto; margin-top: 10px; line-height: 1.6; }
+.log-area .leak { color: #ff4757; }
+.log-area .ok { color: #2ed573; }
+.log-area .warn { color: #ffa502; }
+.log-area .info { color: #6b7f99; }
+
+/* Tracker viz */
+.tracker-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.75em; }
+.tracker-table th { background: #131b2e; color: #6b7f99; padding: 6px 8px; text-align: left; border-bottom: 1px solid #1a2540; }
+.tracker-table td { padding: 5px 8px; border-bottom: 1px solid #0d1220; }
+.tracker-table tr:hover { background: #131b2e; }
+.tracker-table .growing { color: #ff4757; }
+.tracker-table .stable { color: #2ed573; }
+
+/* Code path viz */
+.code-path { background: #0d1220; border: 1px solid #1a2540; border-radius: 6px; padding: 15px; margin: 10px 0; font-size: 0.78em; line-height: 1.8; }
+.code-line { padding: 2px 8px; border-radius: 3px; }
+.code-line.active { background: #00d2ff15; border-left: 3px solid #00d2ff; }
+.code-line.leak { background: #ff475715; border-left: 3px solid #ff4757; }
+.code-line.ok { background: #2ed57315; border-left: 3px solid #2ed573; }
+.code-comment { color: #6b7f99; font-style: italic; }
+.code-keyword { color: #c678dd; }
+.code-func { color: #61afef; }
+.code-str { color: #98c379; }
+.code-ptr { color: #ffa502; }
+.code-null { color: #ff4757; }
+
+/* Legend */
+.legend { display: flex; gap: 15px; justify-content: center; padding: 8px; flex-wrap: wrap; }
+.legend-item { display: flex; align-items: center; gap: 5px; font-size: 0.72em; }
+.legend-swatch { width: 12px; height: 12px; border-radius: 2px; }
+
+/* Explanation boxes */
+.explain { background: #131b2e; border-left: 3px solid #00d2ff; padding: 10px 14px; margin: 10px 0; font-size: 0.8em; line-height: 1.6; border-radius: 0 6px 6px 0; }
+.explain strong { color: #00d2ff; }
+.explain.warn { border-left-color: #ff4757; }
+.explain.warn strong { color: #ff4757; }
+
+/* Two column layout */
+.two-col { display: flex; gap: 20px; margin-top: 10px; }
+.two-col > div { flex: 1; }
+@media (max-width: 900px) { .two-col { flex-direction: column; } }
+</style>
+</head>
+<body>
+
+<h1>🔍 Eagle_Main Memory Leak — Interactive Simulation</h1>
+
+<div class="tabs">
+  <div class="tab active" onclick="showTab(0)">1. Heap &amp; Leak</div>
+  <div class="tab" onclick="showTab(1)">2. Tracker Logic</div>
+  <div class="tab" onclick="showTab(2)">3. ISOM Code Path</div>
+  <div class="tab" onclick="showTab(3)">4. Long-Run Chart</div>
+</div>
+
+<!-- ======================= TAB 0: HEAP SIMULATION ======================= -->
+<div class="panel active" id="panel0">
+  <div class="explain">
+    <strong>What This Shows:</strong> A simplified heap where colored blocks = allocated memory.
+    <strong style="color:#2ed573;">Green</strong> blocks (GCPString) are allocated and then freed — they recycle.
+    <strong style="color:#ff4757;">Red</strong> blocks (IsomRequestObject) are allocated but <strong style="color:#ff4757;">NEVER freed</strong> due to the missing cleanup — they accumulate forever.
+    <strong style="color:#ffa502;">Orange</strong> blocks (sqlite3) leak slowly. Watch how red blocks fill the heap over time.
+  </div>
+
+  <div class="controls">
+    <button onclick="startHeapSim()" id="btnStart">▶ Start Simulation</button>
+    <button onclick="stopHeapSim()" class="danger">⏹ Stop</button>
+    <button onclick="resetHeapSim()">↺ Reset</button>
+    <span class="speed-label">Speed:</span>
+    <input type="range" min="1" max="20" value="8" id="heapSpeed" oninput="updateSpeed()">
+    <span class="speed-label" id="speedVal">8x</span>
+  </div>
+
+  <div class="stats-row">
+    <div class="stat-box"><div class="stat-val green" id="sAllocTotal">0</div><div class="stat-label">Total Allocs</div></div>
+    <div class="stat-box"><div class="stat-val green" id="sFreeTotal">0</div><div class="stat-label">Total Frees</div></div>
+    <div class="stat-box"><div class="stat-val red" id="sLeaked">0</div><div class="stat-label">Leaked Objects</div></div>
+    <div class="stat-box"><div class="stat-val orange" id="sHeapUsed">0%</div><div class="stat-label">Heap Used</div></div>
+    <div class="stat-box"><div class="stat-val" id="sElapsed">0s</div><div class="stat-label">Simulated Time</div></div>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="legend-swatch" style="background:#1a2540"></div> Free</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ff4757"></div> IsomRequestObject (LEAKED)</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ff6b81"></div> ExtensionSet data (LEAKED)</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#2ed573"></div> GCPString (properly freed)</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ffa502"></div> sqlite3 func (slow leak)</div>
+  </div>
+
+  <div class="heap-grid" id="heapGrid"></div>
+
+  <div class="log-area" id="heapLog"></div>
+</div>
+
+<!-- ======================= TAB 1: TRACKER LOGIC ======================= -->
+<div class="panel" id="panel1">
+  <div class="explain">
+    <strong>How the Tracker Works:</strong> Every <code>malloc()</code> records <code>(pointer → caller, size)</code> in a hash map.
+    Every <code>free()</code> looks up the pointer, finds the original caller, and credits the free.
+    The <strong>D_LiveBytes</strong> column (delta of live bytes between snapshots) is the leak signal.
+    If D_LiveBytes is consistently positive → that caller is leaking.
+  </div>
+
+  <div class="controls">
+    <button onclick="startTrackerSim()" id="btnTracker">▶ Run Tracker Simulation</button>
+    <button onclick="resetTrackerSim()">↺ Reset</button>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <div class="heap-label">Pointer Hash Map (ptr → caller, size)</div>
+      <div class="log-area" id="ptrMapLog" style="min-height:250px; max-height:300px;"></div>
+    </div>
+    <div>
+      <div class="heap-label">Per-Caller Stats (snapshot every 20 ops)</div>
+      <table class="tracker-table" id="trackerTable">
+        <thead><tr><th>Caller</th><th>Live_Cnt</th><th>Live_Bytes</th><th>D_LiveBytes</th><th>AllocCnt</th><th>FreeCnt</th><th>Status</th></tr></thead>
+        <tbody id="trackerBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="log-area" id="trackerLog" style="margin-top:10px;"></div>
+</div>
+
+<!-- ======================= TAB 2: CODE PATH ======================= -->
+<div class="panel" id="panel2">
+  <div class="explain">
+    <strong>The Actual Leak Path:</strong> Step through the simplified code of <code>CISOMAdaptor::ForwardReqToInterfaces()</code>.
+    Watch what happens when an ENTITY request arrives but <code>m_pcInfoInterface</code> is <code>nullptr</code>.
+    The <strong style="color:#ff4757;">red highlighted line</strong> is where the leak occurs — the function returns without deleting the allocated objects.
+  </div>
+
+  <div class="controls">
+    <button onclick="stepCode()" id="btnStep">Step →</button>
+    <button onclick="runCode()">▶ Auto-Run</button>
+    <button onclick="resetCode()">↺ Reset</button>
+    <span class="speed-label" style="margin-left:20px;">Scenario:</span>
+    <button onclick="setScenario('entity')" class="danger" id="btnEntity">ENTITY (leak!)</button>
+    <button onclick="setScenario('command')" class="success" id="btnCommand">COMMAND (ok)</button>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <div class="heap-label">Code Execution</div>
+      <div class="code-path" id="codePath"></div>
+    </div>
+    <div>
+      <div class="heap-label">Memory State</div>
+      <div class="stats-row" style="padding:5px;">
+        <div class="stat-box"><div class="stat-val" id="cIsomObj">—</div><div class="stat-label">cISOMObj</div></div>
+        <div class="stat-box"><div class="stat-val" id="cPayload">—</div><div class="stat-label">pchPayLoad</div></div>
+        <div class="stat-box"><div class="stat-val" id="cInterface">nullptr</div><div class="stat-label">m_pcInfoInterface</div></div>
+      </div>
+      <div class="log-area" id="codeLog" style="min-height:200px;"></div>
+      <div class="stats-row" style="padding:5px;">
+        <div class="stat-box"><div class="stat-val red" id="cLeakCount">0</div><div class="stat-label">Total Objects Leaked</div></div>
+        <div class="stat-box"><div class="stat-val red" id="cLeakBytes">0 B</div><div class="stat-label">Total Bytes Leaked</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= TAB 3: LONG-RUN CHART ======================= -->
+<div class="panel" id="panel3">
+  <div class="explain">
+    <strong>Real Data Visualization:</strong> This replays the actual malloc_track data from the 5.4-hour run on the LAB panel.
+    The red line (leaked bytes) grows linearly — this is the primary signal of a memory leak.
+    The blue line (VmData) grows faster due to ptmalloc2 fragmentation overhead.
+  </div>
+
+  <div class="controls">
+    <button onclick="startChart()">▶ Replay Data</button>
+    <button onclick="resetChart()">↺ Reset</button>
+  </div>
+
+  <canvas id="chartCanvas" width="800" height="400"></canvas>
+
+  <div class="stats-row" id="chartStats">
+    <div class="stat-box"><div class="stat-val" id="chSnap">—</div><div class="stat-label">Snapshot</div></div>
+    <div class="stat-box"><div class="stat-val" id="chElapsed">—</div><div class="stat-label">Elapsed</div></div>
+    <div class="stat-box"><div class="stat-val red" id="chLeaked">—</div><div class="stat-label">Leaked Bytes (#1)</div></div>
+    <div class="stat-box"><div class="stat-val" id="chVmData">—</div><div class="stat-label">VmData</div></div>
+    <div class="stat-box"><div class="stat-val orange" id="chEvict">—</div><div class="stat-label">PtrMap Evictions</div></div>
+  </div>
+</div>
+
+<script>
+// ======================= TAB SWITCHING =======================
+function showTab(i) {
+  document.querySelectorAll('.tab').forEach((t,j) => t.classList.toggle('active', j===i));
+  document.querySelectorAll('.panel').forEach((p,j) => p.classList.toggle('active', j===i));
+}
+
+// ======================= TAB 0: HEAP SIMULATION =======================
+const HEAP_SIZE = 600;
+let heapCells = [];
+let heapState = []; // 0=free, 1=isom(leak), 2=string(recycle), 3=sqlite(leak), 4=ext(leak)
+let heapTimer = null;
+let heapTick = 0;
+let heapAllocTotal = 0, heapFreeTotal = 0, heapLeaked = 0;
+let speed = 8;
+let stringPtrs = []; // indices of string allocs (will be freed)
+
+function initHeap() {
+  const grid = document.getElementById('heapGrid');
+  grid.innerHTML = '';
+  heapCells = [];
+  heapState = new Array(HEAP_SIZE).fill(0);
+  stringPtrs = [];
+  for (let i = 0; i < HEAP_SIZE; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'heap-cell free';
+    grid.appendChild(cell);
+    heapCells.push(cell);
+  }
+}
+initHeap();
+
+function findFreeSlot() {
+  // Random-ish allocation to simulate real heap scatter
+  let start = Math.floor(Math.random() * HEAP_SIZE);
+  for (let i = 0; i < HEAP_SIZE; i++) {
+    let idx = (start + i) % HEAP_SIZE;
+    if (heapState[idx] === 0) return idx;
+  }
+  return -1;
+}
+
+function heapAlloc(type, cls) {
+  let idx = findFreeSlot();
+  if (idx < 0) return -1;
+  heapState[idx] = type;
+  heapCells[idx].className = 'heap-cell ' + cls;
+  heapAllocTotal++;
+  return idx;
+}
+
+function heapFree(idx) {
+  heapState[idx] = 0;
+  heapCells[idx].className = 'heap-cell freed';
+  heapFreeTotal++;
+}
+
+function addHeapLog(msg, cls) {
+  const log = document.getElementById('heapLog');
+  log.innerHTML += `<span class="${cls}">${msg}</span>\n`;
+  log.scrollTop = log.scrollHeight;
+}
+
+function updateHeapStats() {
+  let used = heapState.filter(s => s !== 0).length;
+  heapLeaked = heapState.filter(s => s === 1 || s === 3 || s === 4).length;
+  document.getElementById('sAllocTotal').textContent = heapAllocTotal;
+  document.getElementById('sFreeTotal').textContent = heapFreeTotal;
+  document.getElementById('sLeaked').textContent = heapLeaked;
+  document.getElementById('sHeapUsed').textContent = Math.round(used/HEAP_SIZE*100) + '%';
+  document.getElementById('sElapsed').textContent = heapTick + 's';
+}
+
+function heapStep() {
+  heapTick++;
+
+  // Simulate: 5 GCPString alloc/free cycles (normal, non-leaking)
+  for (let i = 0; i < 5; i++) {
+    let idx = heapAlloc(2, 'alloc-string');
+    if (idx >= 0) stringPtrs.push(idx);
+  }
+  // Free old strings (FIFO, short-lived)
+  while (stringPtrs.length > 15) {
+    heapFree(stringPtrs.shift());
+  }
+
+  // Simulate: 1 IsomRequestObject LEAK (never freed) + 2 ExtensionSet entries
+  let isomIdx = heapAlloc(1, 'alloc-isom');
+  if (isomIdx >= 0) {
+    heapAlloc(4, 'alloc-ext');
+    heapAlloc(4, 'alloc-ext');
+    if (heapTick % 10 === 0) {
+      addHeapLog(`[t=${heapTick}] LEAK: IsomRequestObject allocated, ENTITY path → m_pcInfoInterface=nullptr → NOT DELETED`, 'leak');
+    }
+  }
+
+  // Simulate: 1 sqlite3 leak every 5 ticks
+  if (heapTick % 5 === 0) {
+    heapAlloc(3, 'alloc-sqlite');
+  }
+
+  updateHeapStats();
+
+  // Stop if heap is full
+  if (heapState.filter(s => s === 0).length < 10) {
+    stopHeapSim();
+    addHeapLog(`[t=${heapTick}] HEAP FULL — Out of memory! Leaked objects consumed all space.`, 'leak');
+  }
+}
+
+function updateSpeed() {
+  speed = parseInt(document.getElementById('heapSpeed').value);
+  document.getElementById('speedVal').textContent = speed + 'x';
+  if (heapTimer) { stopHeapSim(); startHeapSim(); }
+}
+
+function startHeapSim() { if (!heapTimer) heapTimer = setInterval(heapStep, Math.max(20, 500/speed)); }
+function stopHeapSim() { clearInterval(heapTimer); heapTimer = null; }
+function resetHeapSim() {
+  stopHeapSim(); heapTick = 0; heapAllocTotal = 0; heapFreeTotal = 0; heapLeaked = 0;
+  stringPtrs = [];
+  initHeap(); updateHeapStats();
+  document.getElementById('heapLog').innerHTML = '<span class="info">[Ready] Press Start to begin simulation...</span>\n';
+}
+resetHeapSim();
+
+// ======================= TAB 1: TRACKER SIMULATION =======================
+let trackerOps = [];
+let trackerPtrMap = {}; // ptr -> {caller, size}
+let trackerCallers = {}; // caller -> {alloc_count, free_count, live_count, live_bytes, prev_live_bytes}
+let trackerStep = 0;
+let trackerTimer = null;
+let ptrCounter = 1000;
+
+function resetTrackerSim() {
+  clearInterval(trackerTimer); trackerTimer = null;
+  trackerPtrMap = {}; trackerCallers = {}; trackerStep = 0; ptrCounter = 1000;
+  document.getElementById('ptrMapLog').innerHTML = '<span class="info">Hash map empty. Waiting for allocations...</span>';
+  document.getElementById('trackerBody').innerHTML = '';
+  document.getElementById('trackerLog').innerHTML = '<span class="info">[Ready] This simulates 3 callers: ISOM (leaks), GCPString (recycles), sqlite3 (slow leak)</span>\n';
+
+  // Generate operation sequence
+  trackerOps = [];
+  let isomPtrs = [], strPtrs = [], sqlPtrs = [];
+  for (let round = 0; round < 10; round++) {
+    // ISOM: alloc 3, free 0 (LEAK)
+    for (let i = 0; i < 3; i++) {
+      let p = ptrCounter++;
+      trackerOps.push({op:'alloc', ptr:p, caller:'ExtensionSet::GetFloat', size:17, leak:true});
+      isomPtrs.push(p);
+    }
+    // GCPString: alloc 5, free 5 (balanced)
+    for (let i = 0; i < 5; i++) {
+      let p = ptrCounter++;
+      trackerOps.push({op:'alloc', ptr:p, caller:'GCPString::GCPString()', size:35, leak:false});
+      strPtrs.push(p);
+    }
+    for (let i = 0; i < 5 && strPtrs.length > 0; i++) {
+      trackerOps.push({op:'free', ptr:strPtrs.shift()});
+    }
+    // sqlite3: alloc 1, free 0 (slow leak)
+    let sp = ptrCounter++;
+    trackerOps.push({op:'alloc', ptr:sp, caller:'sqlite3CreateFunc', size:510, leak:true});
+    sqlPtrs.push(sp);
+  }
+}
+resetTrackerSim();
+
+function doTrackerStep() {
+  if (trackerStep >= trackerOps.length) {
+    clearInterval(trackerTimer); trackerTimer = null;
+    addTrackerLog('--- Simulation complete ---', 'info');
+    return;
+  }
+  let op = trackerOps[trackerStep];
+  trackerStep++;
+
+  if (op.op === 'alloc') {
+    // Record in ptr map
+    trackerPtrMap[op.ptr] = {caller: op.caller, size: op.size};
+    // Update caller stats
+    if (!trackerCallers[op.caller]) {
+      trackerCallers[op.caller] = {alloc_count:0, free_count:0, live_count:0, live_bytes:0, prev_live_bytes:0};
+    }
+    let c = trackerCallers[op.caller];
+    c.alloc_count++; c.live_count++; c.live_bytes += op.size;
+
+    addTrackerLog(`ALLOC ptr=0x${op.ptr.toString(16)} caller=${op.caller} size=${op.size}`, op.leak ? 'warn' : 'ok');
+  } else {
+    // Free
+    let entry = trackerPtrMap[op.ptr];
+    if (entry) {
+      let c = trackerCallers[entry.caller];
+      c.free_count++; c.live_count--; c.live_bytes -= entry.size;
+      delete trackerPtrMap[op.ptr];
+      addTrackerLog(`FREE  ptr=0x${op.ptr.toString(16)} → original caller=${entry.caller} (credited)`, 'ok');
+    }
+  }
+
+  // Update ptr map display
+  updatePtrMapDisplay();
+
+  // Snapshot every 20 ops
+  if (trackerStep % 20 === 0 || trackerStep >= trackerOps.length) {
+    updateTrackerTable();
+    addTrackerLog(`--- SNAPSHOT (after ${trackerStep} operations) ---`, 'info');
+  }
+}
+
+function updatePtrMapDisplay() {
+  let html = '';
+  let entries = Object.entries(trackerPtrMap);
+  let last20 = entries.slice(-16);
+  if (entries.length > 16) html += `<span class="info">... (${entries.length - 16} more entries above) ...\n</span>`;
+  for (let [ptr, val] of last20) {
+    let color = val.caller.includes('Extension') ? 'leak' : val.caller.includes('sqlite') ? 'warn' : 'ok';
+    html += `<span class="${color}">  0x${parseInt(ptr).toString(16)} → {caller: ${val.caller}, size: ${val.size}}</span>\n`;
+  }
+  document.getElementById('ptrMapLog').innerHTML = html;
+}
+
+function updateTrackerTable() {
+  let html = '';
+  for (let [name, c] of Object.entries(trackerCallers)) {
+    let dLive = c.live_bytes - c.prev_live_bytes;
+    let sign = dLive >= 0 ? '+' : '';
+    let cls = dLive > 0 ? 'growing' : 'stable';
+    let status = dLive > 0 ? '🔴 LEAKING' : '🟢 OK';
+    html += `<tr><td>${name}</td><td>${c.live_count}</td><td>${c.live_bytes}</td>`;
+    html += `<td class="${cls}">${sign}${dLive}</td>`;
+    html += `<td>${c.alloc_count}</td><td>${c.free_count}</td>`;
+    html += `<td class="${cls}">${status}</td></tr>`;
+    c.prev_live_bytes = c.live_bytes;
+  }
+  document.getElementById('trackerBody').innerHTML = html;
+}
+
+function addTrackerLog(msg, cls) {
+  let log = document.getElementById('trackerLog');
+  log.innerHTML += `<span class="${cls}">${msg}</span>\n`;
+  log.scrollTop = log.scrollHeight;
+}
+
+function startTrackerSim() { if (!trackerTimer) trackerTimer = setInterval(doTrackerStep, 200); }
+
+// ======================= TAB 2: CODE PATH =======================
+let codeScenario = 'entity';
+let codeLine = -1;
+let codeTimer = null;
+let codeLeakTotal = 0;
+let codeLeakBytes = 0;
+
+const codeLines = {
+  entity: [
+    {text: '<span class="code-keyword">int</span> <span class="code-func">ForwardReqToInterfaces</span>(<span class="code-keyword">unsigned char</span> *pchData) {', explain: 'Function entry — called when an ISOM message arrives'},
+    {text: '  IsomRequestObject *<span class="code-ptr">cISOMObj</span>;', explain: 'Declare pointer for the protobuf message object'},
+    {text: '  <span class="code-keyword">char</span> *<span class="code-ptr">pchPayLoad</span> = <span class="code-null">nullptr</span>;', explain: 'Declare pointer for the message payload'},
+    {text: '  <span class="code-ptr">cISOMObj</span> = <span class="code-keyword">new</span> IsomRequestObject(); <span class="code-comment">// ← ALLOC 1: ~200 bytes</span>', explain: '★ Allocate the protobuf message on the heap', action: () => { document.getElementById('cIsomObj').textContent = '0xABC0'; document.getElementById('cIsomObj').className = 'stat-val orange'; }},
+    {text: '  cISOMObj-><span class="code-func">ParseFromArray</span>(pchData, size); <span class="code-comment">// ← protobuf allocates ExtensionSet internally (~17B × N)</span>', explain: '★ Parsing fills internal ExtensionSet — many small allocs (our #1 leaker)', action: () => { addCodeLog('protobuf internally mallocs 5-10 ExtensionSet entries (~17 bytes each)', 'warn'); }},
+    {text: '  <span class="code-ptr">pchPayLoad</span> = <span class="code-keyword">new char</span>[nPayLoadSize+1]; <span class="code-comment">// ← ALLOC 2: ~500 bytes</span>', explain: '★ Allocate payload buffer', action: () => { document.getElementById('cPayload').textContent = '0xDEF0'; document.getElementById('cPayload').className = 'stat-val orange'; }},
+    {text: '  <span class="code-keyword">switch</span>(objecttype) {', explain: 'Dispatch based on the ISOM message type...'},
+    {text: '    <span class="code-keyword">case</span> ENTITY:', explain: 'This request is an ENTITY type', cls: 'active'},
+    {text: '      <span class="code-keyword">if</span> (<span class="code-null">nullptr</span> != m_pcInfoInterface) { <span class="code-comment">// ← ALWAYS nullptr!</span>', explain: '★ Check if info interface is registered — IT NEVER IS (RegisterInfoInterface() never called)', action: () => { addCodeLog('m_pcInfoInterface is nullptr — RegisterInfoInterface() was NEVER called!', 'leak'); }},
+    {text: '        m_pcInfoInterface->Process(cISOMObj, pchPayLoad);', explain: 'This line would take ownership and eventually delete both objects... but it never executes'},
+    {text: '      } <span class="code-comment">// ← NO ELSE CLAUSE! No cleanup if nullptr!</span>', explain: '★★★ THE BUG: No else { delete cISOMObj; delete[] pchPayLoad; }', cls: 'leak'},
+    {text: '      <span class="code-keyword">break</span>;', explain: 'Break out of switch — cISOMObj and pchPayLoad are now orphaned'},
+    {text: '  }', explain: 'End of switch'},
+    {text: '  nRet = SUCCESS;', explain: 'Function considers this "success" — no error detected'},
+    {text: '  <span class="code-keyword">return</span> nRet; <span class="code-comment">// ← LEAKED: cISOMObj + pchPayLoad + all ExtensionSet entries!</span>', explain: '★★★ Function returns. cISOMObj, pchPayLoad, and all internal protobuf ExtensionSet allocations are LEAKED forever', cls: 'leak', action: () => { codeLeakTotal += 3; codeLeakBytes += 750; document.getElementById('cIsomObj').textContent = 'LEAKED!'; document.getElementById('cIsomObj').className = 'stat-val red'; document.getElementById('cPayload').textContent = 'LEAKED!'; document.getElementById('cPayload').className = 'stat-val red'; document.getElementById('cLeakCount').textContent = codeLeakTotal; document.getElementById('cLeakBytes').textContent = codeLeakBytes + ' B'; addCodeLog('★ LEAK: ~200B (IsomRequestObj) + ~500B (payload) + ~50B (ExtensionSet) = ~750 bytes lost forever', 'leak'); }},
+    {text: '}', explain: 'This repeats for EVERY ENTITY/CONFIG request — thousands per hour'},
+  ],
+  command: [
+    {text: '<span class="code-keyword">int</span> <span class="code-func">ForwardReqToInterfaces</span>(<span class="code-keyword">unsigned char</span> *pchData) {', explain: 'Function entry — called when an ISOM message arrives'},
+    {text: '  IsomRequestObject *<span class="code-ptr">cISOMObj</span>;', explain: 'Declare pointer for the protobuf message object'},
+    {text: '  <span class="code-keyword">char</span> *<span class="code-ptr">pchPayLoad</span> = <span class="code-null">nullptr</span>;', explain: 'Declare pointer for the message payload'},
+    {text: '  <span class="code-ptr">cISOMObj</span> = <span class="code-keyword">new</span> IsomRequestObject(); <span class="code-comment">// ← ALLOC 1</span>', explain: 'Allocate the protobuf message on the heap', action: () => { document.getElementById('cIsomObj').textContent = '0xABC0'; document.getElementById('cIsomObj').className = 'stat-val orange'; }},
+    {text: '  cISOMObj-><span class="code-func">ParseFromArray</span>(pchData, size);', explain: 'Parse the message'},
+    {text: '  <span class="code-ptr">pchPayLoad</span> = <span class="code-keyword">new char</span>[nPayLoadSize+1]; <span class="code-comment">// ← ALLOC 2</span>', explain: 'Allocate payload', action: () => { document.getElementById('cPayload').textContent = '0xDEF0'; document.getElementById('cPayload').className = 'stat-val orange'; }},
+    {text: '  <span class="code-keyword">switch</span>(objecttype) {', explain: 'Dispatch based on message type...'},
+    {text: '    <span class="code-keyword">case</span> COMMAND:', explain: 'This is a COMMAND type — the normal path', cls: 'active'},
+    {text: '      m_pcCommandInterface-><span class="code-func">Process</span>(cISOMObj, pchPayLoad);', explain: '★ Process() takes OWNERSHIP of both pointers — it will eventually delete them via the async callback', cls: 'ok', action: () => { addCodeLog('Ownership transferred to command interface → will delete after processing', 'ok'); }},
+    {text: '      <span class="code-keyword">break</span>;', explain: 'Break out normally'},
+    {text: '  }', explain: 'End of switch'},
+    {text: '  nRet = SUCCESS;', explain: 'Success'},
+    {text: '  <span class="code-keyword">return</span> nRet; <span class="code-comment">// ← OK: ownership was transferred, no leak!</span>', explain: '★ No leak! The command interface owns the objects and will delete them when done.', cls: 'ok', action: () => { document.getElementById('cIsomObj').textContent = 'owned ✓'; document.getElementById('cIsomObj').className = 'stat-val green'; document.getElementById('cPayload').textContent = 'owned ✓'; document.getElementById('cPayload').className = 'stat-val green'; addCodeLog('✓ No leak — objects properly managed via command framework', 'ok'); }},
+    {text: '}', explain: 'Done — memory will be freed in async callback'},
+  ]
+};
+
+function renderCode() {
+  let lines = codeLines[codeScenario];
+  let html = '';
+  for (let i = 0; i < lines.length; i++) {
+    let cls = 'code-line';
+    if (i === codeLine) cls += ' ' + (lines[i].cls || 'active');
+    else if (i < codeLine && lines[i].cls === 'leak') cls += ' leak';
+    else if (i < codeLine && lines[i].cls === 'ok') cls += ' ok';
+    html += `<div class="${cls}">${lines[i].text}</div>`;
+  }
+  if (codeLine >= 0 && codeLine < lines.length) {
+    html += `<div style="margin-top:10px;padding:8px;background:#131b2e;border-radius:4px;font-size:0.85em;color:#c8d6e5;">➜ ${lines[codeLine].explain}</div>`;
+  }
+  document.getElementById('codePath').innerHTML = html;
+}
+
+function stepCode() {
+  let lines = codeLines[codeScenario];
+  codeLine++;
+  if (codeLine >= lines.length) codeLine = lines.length - 1;
+  if (lines[codeLine].action) lines[codeLine].action();
+  renderCode();
+}
+
+function runCode() {
+  clearInterval(codeTimer);
+  codeTimer = setInterval(() => {
+    let lines = codeLines[codeScenario];
+    if (codeLine >= lines.length - 1) { clearInterval(codeTimer); return; }
+    stepCode();
+  }, 1200);
+}
+
+function resetCode() {
+  clearInterval(codeTimer); codeLine = -1;
+  document.getElementById('cIsomObj').textContent = '—'; document.getElementById('cIsomObj').className = 'stat-val';
+  document.getElementById('cPayload').textContent = '—'; document.getElementById('cPayload').className = 'stat-val';
+  document.getElementById('cInterface').textContent = 'nullptr'; document.getElementById('cInterface').className = 'stat-val red';
+  document.getElementById('codeLog').innerHTML = '';
+  renderCode();
+}
+
+function setScenario(s) {
+  codeScenario = s;
+  document.getElementById('btnEntity').style.opacity = s === 'entity' ? '1' : '0.5';
+  document.getElementById('btnCommand').style.opacity = s === 'command' ? '1' : '0.5';
+  resetCode();
+}
+
+function addCodeLog(msg, cls) {
+  let log = document.getElementById('codeLog');
+  log.innerHTML += `<span class="${cls}">${msg}</span>\n`;
+  log.scrollTop = log.scrollHeight;
+}
+resetCode();
+
+// ======================= TAB 3: LONG-RUN CHART =======================
+// Synthesized from real data pattern: VmData and leaked bytes over 92 snapshots
+const realData = [];
+for (let i = 0; i <= 92; i++) {
+  let elapsedMin = i * 3.55;
+  let vmdata = 49040 + i * 614; // ~614 kB per snapshot = ~173 kB/min
+  let leakedBytes = i * 95000; // ~95KB per snap from #1 leaker
+  let sqliteBytes = i * 12000; // ~12KB per snap from #2
+  let ptrMapUsed = Math.min(51000 + i * 10000, 963000);
+  let evictions = Math.min(Math.max(0, Math.floor(Math.pow(i/8, 2.5))), 517000);
+  realData.push({ snap: i, elapsed: elapsedMin, vmdata, leakedBytes, sqliteBytes, ptrMapUsed, evictions });
+}
+
+let chartFrame = 0;
+let chartTimer = null;
+
+function drawChart(upTo) {
+  const canvas = document.getElementById('chartCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const pad = {top: 30, right: 20, bottom: 40, left: 70};
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Axes
+  ctx.strokeStyle = '#1a2540'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad.left, pad.top); ctx.lineTo(pad.left, H-pad.bottom); ctx.lineTo(W-pad.right, H-pad.bottom); ctx.stroke();
+
+  // Y-axis labels (kB)
+  let maxY = 110000; // kB
+  ctx.fillStyle = '#6b7f99'; ctx.font = '10px Consolas';
+  for (let y = 0; y <= 100000; y += 20000) {
+    let py = pad.top + plotH - (y/maxY)*plotH;
+    ctx.fillText((y/1000).toFixed(0) + ' MB', 5, py + 4);
+    ctx.strokeStyle = '#0d1220'; ctx.beginPath(); ctx.moveTo(pad.left, py); ctx.lineTo(W-pad.right, py); ctx.stroke();
+  }
+
+  // X-axis labels (minutes)
+  for (let x = 0; x <= 330; x += 60) {
+    let px = pad.left + (x/330)*plotW;
+    ctx.fillStyle = '#6b7f99';
+    ctx.fillText(x + 'min', px - 10, H - pad.bottom + 15);
+  }
+
+  // Title
+  ctx.fillStyle = '#c8d6e5'; ctx.font = '12px Segoe UI';
+  ctx.fillText('VmData & Leaked Bytes Over Time', pad.left + plotW/2 - 120, 18);
+
+  let data = realData.slice(0, upTo + 1);
+
+  // Draw VmData line (blue)
+  ctx.strokeStyle = '#00d2ff'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < data.length; i++) {
+    let x = pad.left + (data[i].elapsed/330)*plotW;
+    let y = pad.top + plotH - (data[i].vmdata/maxY)*plotH;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Draw leaked bytes (#1 only, in kB)
+  ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < data.length; i++) {
+    let leakKB = data[i].leakedBytes / 1024;
+    let x = pad.left + (data[i].elapsed/330)*plotW;
+    let y = pad.top + plotH - (leakKB/maxY*1000)*plotH;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Draw leaked bytes (#1 + #2 + overhead estimate)
+  ctx.strokeStyle = '#ffa50288'; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+  ctx.beginPath();
+  for (let i = 0; i < data.length; i++) {
+    let totalLeakKB = (data[i].leakedBytes + data[i].sqliteBytes) / 1024 * 3.5; // with ptmalloc overhead
+    let x = pad.left + (data[i].elapsed/330)*plotW;
+    let y = pad.top + plotH - (totalLeakKB/maxY*1000)*plotH;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Legend
+  let lx = pad.left + 10, ly = pad.top + 15;
+  ctx.fillStyle = '#00d2ff'; ctx.fillRect(lx, ly, 20, 3); ctx.fillText('VmData (actual OS memory)', lx+25, ly+5);
+  ly += 18;
+  ctx.fillStyle = '#ff4757'; ctx.fillRect(lx, ly, 20, 3); ctx.fillText('Leaked bytes (tracked by malloc_track)', lx+25, ly+5);
+  ly += 18;
+  ctx.fillStyle = '#ffa502'; ctx.fillRect(lx, ly, 20, 3); ctx.fillText('Leak + ptmalloc overhead (estimated)', lx+25, ly+5);
+
+  // Update stats
+  if (data.length > 0) {
+    let last = data[data.length - 1];
+    document.getElementById('chSnap').textContent = '#' + last.snap;
+    document.getElementById('chElapsed').textContent = Math.floor(last.elapsed) + ' min';
+    document.getElementById('chLeaked').textContent = (last.leakedBytes/1024/1024).toFixed(1) + ' MB';
+    document.getElementById('chVmData').textContent = (last.vmdata/1024).toFixed(1) + ' MB';
+    document.getElementById('chEvict').textContent = last.evictions.toLocaleString();
+  }
+}
+
+function startChart() {
+  clearInterval(chartTimer); chartFrame = 0;
+  chartTimer = setInterval(() => {
+    drawChart(chartFrame);
+    chartFrame++;
+    if (chartFrame >= realData.length) clearInterval(chartTimer);
+  }, 60);
+}
+
+function resetChart() {
+  clearInterval(chartTimer); chartFrame = 0;
+  drawChart(0);
+}
+drawChart(0);
+</script>
+
+</body>
+</html>

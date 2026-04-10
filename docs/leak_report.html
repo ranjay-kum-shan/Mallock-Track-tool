@@ -1,0 +1,3009 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>malloc_track — Leak Analysis Report</title>
+<style>
+:root{--bg:#0a0e17;--surface:#111827;--surface2:#131b2e;--border:#1e2d4a;--text:#c8d6e5;--dim:#6b7f99;--bright:#f0f6fc;--red:#ff4757;--green:#2ed573;--yellow:#ffa502;--blue:#00d2ff;--purple:#bc8cff;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;}
+.header{background:linear-gradient(135deg,#0d1220,#111827,#0a1628);border-bottom:1px solid var(--border);padding:16px 24px;text-align:center;}
+.header h1{font-size:20px;color:var(--blue);font-weight:700;}
+.header .sub{color:var(--dim);font-size:12px;margin-top:4px;}
+.nav{display:flex;justify-content:center;gap:2px;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:100;flex-wrap:wrap;}
+.nav-btn{padding:8px 14px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--dim);cursor:pointer;font-size:12px;font-weight:500;transition:all .15s;font-family:inherit;}
+.nav-btn:hover{border-color:var(--blue);color:var(--text);background:rgba(0,210,255,0.05);}
+.nav-btn.active{background:var(--blue);border-color:var(--blue);color:#000;font-weight:600;}
+.panel{display:none;padding:20px 24px;max-width:1400px;margin:0 auto;}
+.panel.active{display:block;}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:16px 0;}
+.card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px;text-align:center;}
+.card .label{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;}
+.card .value{font-size:22px;font-weight:700;}
+.card .detail{font-size:11px;color:var(--dim);margin-top:4px;}
+table{width:100%;border-collapse:collapse;font-size:12px;margin:12px 0;}
+th{background:var(--surface2);color:var(--dim);padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);font-size:10px;text-transform:uppercase;letter-spacing:0.5px;position:sticky;top:42px;z-index:10;}
+td{padding:7px 10px;border-bottom:1px solid #0d1220;font-family:'Cascadia Code','Fira Code',Consolas,monospace;font-size:11px;}
+tr:hover td{background:var(--surface2);}
+tr.row-leak{background:rgba(255,71,87,0.06);}
+tr.row-suspect{background:rgba(255,165,2,0.06);}
+tr.row-growing{background:rgba(210,153,34,0.06);}
+.badge{font-size:10px;padding:2px 8px;border-radius:10px;font-weight:600;display:inline-block;}
+.badge-leak{background:rgba(255,71,87,0.15);color:var(--red);border:1px solid rgba(255,71,87,0.3);}
+.badge-suspect{background:rgba(255,165,2,0.15);color:var(--yellow);border:1px solid rgba(255,165,2,0.3);}
+.badge-growing{background:rgba(210,153,34,0.15);color:#d29922;border:1px solid rgba(210,153,34,0.3);}
+.badge-ok{background:rgba(46,213,115,0.15);color:var(--green);border:1px solid rgba(46,213,115,0.3);}
+.badge-baseline{background:rgba(107,127,153,0.15);color:var(--dim);border:1px solid rgba(107,127,153,0.3);}
+.bt-section{margin:8px 0;padding:10px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;}
+.bt-header{cursor:pointer;font-size:12px;color:var(--blue);font-weight:600;user-select:none;}
+.bt-header:hover{color:var(--bright);}
+.bt-body{display:none;margin-top:8px;font-family:'Cascadia Code',Consolas,monospace;font-size:11px;line-height:1.8;}
+.bt-body.open{display:block;}
+.bt-frame{padding:2px 0;}
+.bt-frame .mod{color:var(--purple);}
+.bt-frame .func{color:var(--green);}
+.bt-frame .loc{color:var(--dim);}
+.bt-frame .idx{color:var(--dim);display:inline-block;width:24px;}
+.raw-pre{background:#060a12;border:1px solid var(--border);border-radius:6px;padding:12px;font-family:'Cascadia Code',Consolas,monospace;font-size:11px;line-height:1.6;max-height:600px;overflow:auto;white-space:pre-wrap;word-break:break-all;}
+.raw-tabs{display:flex;gap:4px;margin-bottom:10px;}
+.raw-tab{padding:6px 12px;border-radius:4px;border:1px solid var(--border);background:transparent;color:var(--dim);cursor:pointer;font-size:11px;font-family:inherit;}
+.raw-tab:hover{border-color:var(--blue);color:var(--text);}
+.raw-tab.active{background:var(--blue);color:#000;border-color:var(--blue);}
+.search-box{padding:6px 12px;border:1px solid var(--border);border-radius:4px;background:var(--surface2);color:var(--text);font-size:12px;width:250px;font-family:inherit;}
+.search-box:focus{outline:none;border-color:var(--blue);}
+.section-title{font-size:14px;color:var(--bright);font-weight:600;margin:16px 0 8px;display:flex;align-items:center;gap:8px;}
+.callout{padding:12px 16px;border-radius:8px;margin:12px 0;font-size:13px;line-height:1.5;}
+.callout-blue{background:rgba(0,210,255,0.08);border-left:3px solid var(--blue);}
+.callout-red{background:rgba(255,71,87,0.10);border-left:3px solid var(--red);}
+.callout-green{background:rgba(46,213,115,0.10);border-left:3px solid var(--green);}
+.num-r{text-align:right;font-variant-numeric:tabular-nums;}
+.pct-bar{display:inline-block;height:10px;border-radius:2px;vertical-align:middle;margin-left:4px;}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr);}}
+</style>
+</head>
+<body>
+
+<div class="header">
+<h1>malloc_track — Leak Analysis Report</h1>
+<div class="sub">Generated: 2026-04-07 21:10:11 &bull; Snapshot #1 &bull; Uptime: 0m 0s &bull; VmData: 59.7 MB</div>
+</div>
+<div class="nav">
+<button class="nav-btn active" onclick="showTab(0)">Dashboard</button>
+<button class="nav-btn" onclick="showTab(1)">Callers</button>
+<button class="nav-btn" onclick="showTab(2)">Trends</button>
+<button class="nav-btn" onclick="showTab(3)">Backtraces</button>
+<button class="nav-btn" onclick="showTab(4)">Raw Logs</button>
+</div>
+<div class="panel active" id="panel-0">
+<div class="cards">
+<div class="card"><div class="label">Total Allocs</div><div class="value" style="color:var(--blue)">500,000</div></div>
+<div class="card"><div class="label">Total Frees</div><div class="value" style="color:var(--green)">451,742</div><div class="detail">90% freed</div></div>
+<div class="card"><div class="label">Live Pointers</div><div class="value" style="color:var(--yellow)">47,707</div></div>
+<div class="card"><div class="label">VmData</div><div class="value" style="color:var(--text)">59.7 MB</div></div>
+<div class="card"><div class="label">Evictions</div><div class="value" style="color:var(--green)">0</div></div>
+<div class="card"><div class="label">Status</div><div class="value" style="color:#6b7f99">BASELINE</div><div class="detail">Snapshot #1</div></div>
+</div>
+<div class="section-title">Top Callers (by live bytes)</div>
+<table><thead><tr>
+<th>#</th><th>Address</th><th>Function</th><th>Module</th>
+<th class="num-r">Live</th><th class="num-r">Bytes</th>
+<th class="num-r">Allocs</th><th class="num-r">Free%</th><th>Status</th></tr></thead><tbody>
+<tr class=""><td>1</td><td>0x00beb2e8</td>
+<td style="color:#2ed573;font-weight:600;" title="sqlite3.c:?">freeSpace</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">4,506</td>
+<td class="num-r">1.4 MB</td>
+<td class="num-r">16,750</td>
+<td class="num-r">73%<span class="pct-bar" style="width:36px;background:var(--yellow)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>2</td><td>0x008a9250</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">GCPString::InternalAlloc(unsigned int)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">12,431</td>
+<td class="num-r">321 KB</td>
+<td class="num-r">274,867</td>
+<td class="num-r">95%<span class="pct-bar" style="width:47px;background:var(--green)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>3</td><td>0x754c6f2f</td>
+<td style="color:#2ed573;font-weight:600;" title="???">0x754c6f2f</td>
+<td style="color:var(--purple)">libcrypto.so.3</td>
+<td class="num-r">7,031</td>
+<td class="num-r">180 KB</td>
+<td class="num-r">27,870</td>
+<td class="num-r">74%<span class="pct-bar" style="width:37px;background:var(--yellow)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>4</td><td>0x008b7c14</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">std::map&lt;unsigned int, GCPString, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, GCPString&gt; &gt; &gt;::operator[](unsigned int&amp;&amp;)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">2,885</td>
+<td class="num-r">101 KB</td>
+<td class="num-r">2,885</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>5</td><td>0x750ffff3</td>
+<td style="color:#2ed573;font-weight:600;" title="???">0x750ffff3</td>
+<td style="color:var(--purple)">libc-2.31.so</td>
+<td class="num-r">141</td>
+<td class="num-r">71 KB</td>
+<td class="num-r">141</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>6</td><td>0x0068cb7c</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">std::_Rb_tree_iterator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt; std::_Rb_tree&lt;GCPString, std::pair&lt;GCPString const, unsigned int&gt;, std::_Select1st&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt;, std::less&lt;GCPString&gt;, std::allocator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt; &gt;::_M_emplace_hint_unique&lt;std::piecewise_construct_t const&amp;, std::tuple&lt;GCPString const&amp;&gt;, std::tuple&lt;&gt; &gt;(std::_Rb_tree_const_iterator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt;, std::piecewise_construct_t const&amp;, std::tuple&lt;GCPString const&amp;&gt;&amp;&amp;, std::tuple&lt;&gt;&amp;&amp;)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,460</td>
+<td class="num-r">51 KB</td>
+<td class="num-r">1,460</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>7</td><td>0x00b0aa6b</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">google::protobuf::internal::ArenaImpl::SerialArena::CleanupListFallback()</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,879</td>
+<td class="num-r">50 KB</td>
+<td class="num-r">3,358</td>
+<td class="num-r">44%<span class="pct-bar" style="width:22px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>8</td><td>0x0068d368</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">std::vector&lt;GCPString, std::allocator&lt;GCPString&gt; &gt;::_M_default_append(unsigned int)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">6</td>
+<td class="num-r">36 KB</td>
+<td class="num-r">31</td>
+<td class="num-r">80%<span class="pct-bar" style="width:40px;background:var(--yellow)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>9</td><td>0x00beb29c</td>
+<td style="color:#2ed573;font-weight:600;" title="sqlite3.c:?">freeSpace</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">274</td>
+<td class="num-r">34 KB</td>
+<td class="num-r">1,696</td>
+<td class="num-r">83%<span class="pct-bar" style="width:41px;background:var(--green)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>10</td><td>0x008be03c</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">GCPSLObjectFactory::RegisterEnumValue(unsigned int, unsigned int, unsigned int)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,263</td>
+<td class="num-r">29 KB</td>
+<td class="num-r">1,263</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>11</td><td>0x00b630b3</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">google::protobuf::SimpleDescriptorDatabase::DescriptorIndex&lt;std::pair&lt;void const*, int&gt; &gt;::AddFile(google::protobuf::FileDescriptorProto const&amp;, std::pair&lt;void const*, int&gt;)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">544</td>
+<td class="num-r">25 KB</td>
+<td class="num-r">544</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>12</td><td>0x008be35c</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">std::pair&lt;std::_Rb_tree_iterator&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;, bool&gt; std::_Rb_tree&lt;unsigned int, std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt;, std::_Select1st&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt; &gt;::_M_emplace_unique&lt;std::pair&lt;unsigned int, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;(std::pair&lt;unsigned int, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt;&amp;&amp;)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">923</td>
+<td class="num-r">21 KB</td>
+<td class="num-r">930</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>13</td><td>0x752d0a0d</td>
+<td style="color:#2ed573;font-weight:600;" title="???">0x752d0a0d</td>
+<td style="color:var(--purple)">libstdc++.so.6.0.28</td>
+<td class="num-r">1</td>
+<td class="num-r">19 KB</td>
+<td class="num-r">1</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>14</td><td>0x00a199a4</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">std::vector&lt;AppFormatEventData, std::allocator&lt;AppFormatEventData&gt; &gt;::_M_default_append(unsigned int)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">4</td>
+<td class="num-r">16 KB</td>
+<td class="num-r">4</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=""><td>15</td><td>0x006e33b4</td>
+<td style="color:#2ed573;font-weight:600;" title="??:?">AppEventLog::AddEvConsumer(GCPSLCreatorType&amp;)</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,044</td>
+<td class="num-r">12 KB</td>
+<td class="num-r">1,044</td>
+<td class="num-r">0%<span class="pct-bar" style="width:0px;background:var(--red)"></span></td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+</tbody></table>
+</div>
+<div class="panel" id="panel-1">
+<div class="section-title">All Callers &mdash; Detailed View</div>
+<div style="margin:8px 0"><input class="search-box" id="caller-search" placeholder="Search by function name, address, or module..." oninput="filterCallers()"></div>
+<table id="callers-table"><thead><tr>
+<th>#</th><th>Address</th><th>Function</th><th>Source Location</th><th>Module</th>
+<th class="num-r">Live Cnt</th><th class="num-r">&#916; Cnt</th>
+<th class="num-r">Live Size</th><th class="num-r">&#916; Size</th>
+<th class="num-r">Allocs</th><th class="num-r">Frees</th>
+<th class="num-r">Free%</th><th class="num-r">Avg Sz</th><th>Status</th></tr></thead><tbody>
+<tr class=" caller-row" data-search="0x00beb2e8 freespace eagle_main">
+<td>1</td><td>0x00beb2e8</td>
+<td style="color:#2ed573;font-weight:600;">freeSpace</td>
+<td style="color:var(--dim);font-size:10px;">sqlite3.c:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">4,506</td>
+<td class="num-r">+4,506</td>
+<td class="num-r">1.4 MB</td>
+<td class="num-r" style="color:#2ed573">+1.4 MB</td>
+<td class="num-r">16,750</td>
+<td class="num-r">12,244</td>
+<td class="num-r">73%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008a9250 gcpstring::internalalloc(unsigned int) eagle_main">
+<td>2</td><td>0x008a9250</td>
+<td style="color:#2ed573;font-weight:600;">GCPString::InternalAlloc(unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">12,431</td>
+<td class="num-r">+12,431</td>
+<td class="num-r">321 KB</td>
+<td class="num-r" style="color:#2ed573">+321 KB</td>
+<td class="num-r">274,867</td>
+<td class="num-r">262,436</td>
+<td class="num-r">95%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x754c6f2f  libcrypto.so.3">
+<td>3</td><td>0x754c6f2f</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">libcrypto.so.3</td>
+<td class="num-r">7,031</td>
+<td class="num-r">+7,031</td>
+<td class="num-r">180 KB</td>
+<td class="num-r" style="color:#2ed573">+180 KB</td>
+<td class="num-r">27,870</td>
+<td class="num-r">20,839</td>
+<td class="num-r">74%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008b7c14 std::map&lt;unsigned int, gcpstring, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, gcpstring&gt; &gt; &gt;::operator[](unsigned int&amp;&amp;) eagle_main">
+<td>4</td><td>0x008b7c14</td>
+<td style="color:#2ed573;font-weight:600;">std::map&lt;unsigned int, GCPString, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, GCPString&gt; &gt; &gt;::operator[](unsigned int&amp;&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">2,885</td>
+<td class="num-r">+2,885</td>
+<td class="num-r">101 KB</td>
+<td class="num-r" style="color:#2ed573">+101 KB</td>
+<td class="num-r">2,885</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x750ffff3  libc-2.31.so">
+<td>5</td><td>0x750ffff3</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">libc-2.31.so</td>
+<td class="num-r">141</td>
+<td class="num-r">+141</td>
+<td class="num-r">71 KB</td>
+<td class="num-r" style="color:#2ed573">+71 KB</td>
+<td class="num-r">141</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x0068cb7c std::_rb_tree_iterator&lt;std::pair&lt;gcpstring const, unsigned int&gt; &gt; std::_rb_tree&lt;gcpstring, std::pair&lt;gcpstring const, unsigned int&gt;, std::_select1st&lt;std::pair&lt;gcpstring const, unsigned int&gt; &gt;, std::less&lt;gcpstring&gt;, std::allocator&lt;std::pair&lt;gcpstring const, unsigned int&gt; &gt; &gt;::_m_emplace_hint_unique&lt;std::piecewise_construct_t const&amp;, std::tuple&lt;gcpstring const&amp;&gt;, std::tuple&lt;&gt; &gt;(std::_rb_tree_const_iterator&lt;std::pair&lt;gcpstring const, unsigned int&gt; &gt;, std::piecewise_construct_t const&amp;, std::tuple&lt;gcpstring const&amp;&gt;&amp;&amp;, std::tuple&lt;&gt;&amp;&amp;) eagle_main">
+<td>6</td><td>0x0068cb7c</td>
+<td style="color:#2ed573;font-weight:600;">std::_Rb_tree_iterator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt; std::_Rb_tree&lt;GCPString, std::pair&lt;GCPString const, unsigned int&gt;, std::_Select1st&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt;, std::less&lt;GCPString&gt;, std::allocator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt; &gt;::_M_emplace_hint_unique&lt;std::piecewise_construct_t const&amp;, std::tuple&lt;GCPString const&amp;&gt;, std::tuple&lt;&gt; &gt;(std::_Rb_tree_const_iterator&lt;std::pair&lt;GCPString const, unsigned int&gt; &gt;, std::piecewise_construct_t const&amp;, std::tuple&lt;GCPString const&amp;&gt;&amp;&amp;, std::tuple&lt;&gt;&amp;&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,460</td>
+<td class="num-r">+1,460</td>
+<td class="num-r">51 KB</td>
+<td class="num-r" style="color:#2ed573">+51 KB</td>
+<td class="num-r">1,460</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b0aa6b google::protobuf::internal::arenaimpl::serialarena::cleanuplistfallback() eagle_main">
+<td>7</td><td>0x00b0aa6b</td>
+<td style="color:#2ed573;font-weight:600;">google::protobuf::internal::ArenaImpl::SerialArena::CleanupListFallback()</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,879</td>
+<td class="num-r">+1,879</td>
+<td class="num-r">50 KB</td>
+<td class="num-r" style="color:#2ed573">+50 KB</td>
+<td class="num-r">3,358</td>
+<td class="num-r">1,479</td>
+<td class="num-r">44%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x0068d368 std::vector&lt;gcpstring, std::allocator&lt;gcpstring&gt; &gt;::_m_default_append(unsigned int) eagle_main">
+<td>8</td><td>0x0068d368</td>
+<td style="color:#2ed573;font-weight:600;">std::vector&lt;GCPString, std::allocator&lt;GCPString&gt; &gt;::_M_default_append(unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">6</td>
+<td class="num-r">+6</td>
+<td class="num-r">36 KB</td>
+<td class="num-r" style="color:#2ed573">+36 KB</td>
+<td class="num-r">31</td>
+<td class="num-r">25</td>
+<td class="num-r">80%</td>
+<td class="num-r">2 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00beb29c freespace eagle_main">
+<td>9</td><td>0x00beb29c</td>
+<td style="color:#2ed573;font-weight:600;">freeSpace</td>
+<td style="color:var(--dim);font-size:10px;">sqlite3.c:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">274</td>
+<td class="num-r">+274</td>
+<td class="num-r">34 KB</td>
+<td class="num-r" style="color:#2ed573">+34 KB</td>
+<td class="num-r">1,696</td>
+<td class="num-r">1,422</td>
+<td class="num-r">83%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008be03c gcpslobjectfactory::registerenumvalue(unsigned int, unsigned int, unsigned int) eagle_main">
+<td>10</td><td>0x008be03c</td>
+<td style="color:#2ed573;font-weight:600;">GCPSLObjectFactory::RegisterEnumValue(unsigned int, unsigned int, unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,263</td>
+<td class="num-r">+1,263</td>
+<td class="num-r">29 KB</td>
+<td class="num-r" style="color:#2ed573">+29 KB</td>
+<td class="num-r">1,263</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b630b3 google::protobuf::simpledescriptordatabase::descriptorindex&lt;std::pair&lt;void const*, int&gt; &gt;::addfile(google::protobuf::filedescriptorproto const&amp;, std::pair&lt;void const*, int&gt;) eagle_main">
+<td>11</td><td>0x00b630b3</td>
+<td style="color:#2ed573;font-weight:600;">google::protobuf::SimpleDescriptorDatabase::DescriptorIndex&lt;std::pair&lt;void const*, int&gt; &gt;::AddFile(google::protobuf::FileDescriptorProto const&amp;, std::pair&lt;void const*, int&gt;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">544</td>
+<td class="num-r">+544</td>
+<td class="num-r">25 KB</td>
+<td class="num-r" style="color:#2ed573">+25 KB</td>
+<td class="num-r">544</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008be35c std::pair&lt;std::_rb_tree_iterator&lt;std::pair&lt;unsigned int const, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt; &gt;, bool&gt; std::_rb_tree&lt;unsigned int, std::pair&lt;unsigned int const, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt;, std::_select1st&lt;std::pair&lt;unsigned int const, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt; &gt;, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt; &gt; &gt;::_m_emplace_unique&lt;std::pair&lt;unsigned int, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt; &gt;(std::pair&lt;unsigned int, gcpslpersistenceinterface* (*)(gcpslcreatortype&amp;)&gt;&amp;&amp;) eagle_main">
+<td>12</td><td>0x008be35c</td>
+<td style="color:#2ed573;font-weight:600;">std::pair&lt;std::_Rb_tree_iterator&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;, bool&gt; std::_Rb_tree&lt;unsigned int, std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt;, std::_Select1st&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt; &gt;::_M_emplace_unique&lt;std::pair&lt;unsigned int, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt; &gt;(std::pair&lt;unsigned int, GCPSLPersistenceInterface* (*)(GCPSLCreatorType&amp;)&gt;&amp;&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">923</td>
+<td class="num-r">+923</td>
+<td class="num-r">21 KB</td>
+<td class="num-r" style="color:#2ed573">+21 KB</td>
+<td class="num-r">930</td>
+<td class="num-r">7</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x752d0a0d  libstdc++.so.6.0.28">
+<td>13</td><td>0x752d0a0d</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">libstdc++.so.6.0.28</td>
+<td class="num-r">1</td>
+<td class="num-r">+1</td>
+<td class="num-r">19 KB</td>
+<td class="num-r" style="color:#2ed573">+19 KB</td>
+<td class="num-r">1</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">19 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00a199a4 std::vector&lt;appformateventdata, std::allocator&lt;appformateventdata&gt; &gt;::_m_default_append(unsigned int) eagle_main">
+<td>14</td><td>0x00a199a4</td>
+<td style="color:#2ed573;font-weight:600;">std::vector&lt;AppFormatEventData, std::allocator&lt;AppFormatEventData&gt; &gt;::_M_default_append(unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">4</td>
+<td class="num-r">+4</td>
+<td class="num-r">16 KB</td>
+<td class="num-r" style="color:#2ed573">+16 KB</td>
+<td class="num-r">4</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">4 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x006e33b4 appeventlog::addevconsumer(gcpslcreatortype&amp;) eagle_main">
+<td>15</td><td>0x006e33b4</td>
+<td style="color:#2ed573;font-weight:600;">AppEventLog::AddEvConsumer(GCPSLCreatorType&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,044</td>
+<td class="num-r">+1,044</td>
+<td class="num-r">12 KB</td>
+<td class="num-r" style="color:#2ed573">+12 KB</td>
+<td class="num-r">1,044</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x009c7370 createeaglevirtualinputdouble(gcpslcreatortype&amp;) eagle_main">
+<td>16</td><td>0x009c7370</td>
+<td style="color:#2ed573;font-weight:600;">CreateEagleVirtualInputDouble(GCPSLCreatorType&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">12</td>
+<td class="num-r">+12</td>
+<td class="num-r">11 KB</td>
+<td class="num-r" style="color:#2ed573">+11 KB</td>
+<td class="num-r">12</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c6b8cc linuxfactory::openmessagequeue(char const*, char const*) eagle_main">
+<td>17</td><td>0x00c6b8cc</td>
+<td style="color:#2ed573;font-weight:600;">LinuxFactory::OpenMessageQueue(char const*, char const*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">178</td>
+<td class="num-r">+178</td>
+<td class="num-r">7 KB</td>
+<td class="num-r" style="color:#2ed573">+7 KB</td>
+<td class="num-r">178</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00a9b898 eagleappguistate_armwithissues::oneagleevapppartition(eagleevapppartition*) eagle_main">
+<td>18</td><td>0x00a9b898</td>
+<td style="color:#2ed573;font-weight:600;">EagleAppGUIState_ArmWithIssues::OnEagleEVAPPPartition(EagleEVAPPPartition*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">196</td>
+<td class="num-r">+196</td>
+<td class="num-r">6 KB</td>
+<td class="num-r" style="color:#2ed573">+6 KB</td>
+<td class="num-r">196</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c9bc68 eagleevappdetectorgroupfault::eagleevappdetectorgroupfault(unsigned int, eagleevappdetectorgroupfault::eventsubtype, efaulttypes, unsigned int, unsigned int, unsigned int) eagle_main">
+<td>19</td><td>0x00c9bc68</td>
+<td style="color:#2ed573;font-weight:600;">EagleEVAPPDetectorGroupFault::EagleEVAPPDetectorGroupFault(unsigned int, EagleEVAPPDetectorGroupFault::EventSubType, eFaultTypes, unsigned int, unsigned int, unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">194</td>
+<td class="num-r">+194</td>
+<td class="num-r">6 KB</td>
+<td class="num-r" style="color:#2ed573">+6 KB</td>
+<td class="num-r">194</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x006308a8 std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt;::vector(std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; const&amp;) eagle_main">
+<td>20</td><td>0x006308a8</td>
+<td style="color:#2ed573;font-weight:600;">std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt;::vector(std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; const&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1,524</td>
+<td class="num-r">+1,524</td>
+<td class="num-r">5 KB</td>
+<td class="num-r" style="color:#2ed573">+5 KB</td>
+<td class="num-r">3,718</td>
+<td class="num-r">2,194</td>
+<td class="num-r">59%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x754c35ad  libcrypto.so.3">
+<td>21</td><td>0x754c35ad</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">libcrypto.so.3</td>
+<td class="num-r">3</td>
+<td class="num-r">+3</td>
+<td class="num-r">5 KB</td>
+<td class="num-r" style="color:#2ed573">+5 KB</td>
+<td class="num-r">16</td>
+<td class="num-r">13</td>
+<td class="num-r">81%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c6b1a4 linuxfactory::linuxfactory() eagle_main">
+<td>22</td><td>0x00c6b1a4</td>
+<td style="color:#2ed573;font-weight:600;">LinuxFactory::LinuxFactory()</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">5</td>
+<td class="num-r">+5</td>
+<td class="num-r">5 KB</td>
+<td class="num-r" style="color:#2ed573">+5 KB</td>
+<td class="num-r">5</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c96f70 std::_rb_tree&lt;unsigned long, std::pair&lt;unsigned long const, std::pair&lt;eagleevapppartitionalarmconsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt;, std::_select1st&lt;std::pair&lt;unsigned long const, std::pair&lt;eagleevapppartitionalarmconsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;, std::less&lt;unsigned long&gt;, std::allocator&lt;std::pair&lt;unsigned long const, std::pair&lt;eagleevapppartitionalarmconsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;::_m_erase(std::_rb_tree_node&lt;std::pair&lt;unsigned long const, std::pair&lt;eagleevapppartitionalarmconsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;*) eagle_main">
+<td>23</td><td>0x00c96f70</td>
+<td style="color:#2ed573;font-weight:600;">std::_Rb_tree&lt;unsigned long, std::pair&lt;unsigned long const, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt;, std::_Select1st&lt;std::pair&lt;unsigned long const, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;, std::less&lt;unsigned long&gt;, std::allocator&lt;std::pair&lt;unsigned long const, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;::_M_erase(std::_Rb_tree_node&lt;std::pair&lt;unsigned long const, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">149</td>
+<td class="num-r">+149</td>
+<td class="num-r">5 KB</td>
+<td class="num-r" style="color:#2ed573">+5 KB</td>
+<td class="num-r">149</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c97504 eagleevapppartitionalarm::clone() const eagle_main">
+<td>24</td><td>0x00c97504</td>
+<td style="color:#2ed573;font-weight:600;">EagleEVAPPPartitionAlarm::Clone() const</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">149</td>
+<td class="num-r">+149</td>
+<td class="num-r">5 KB</td>
+<td class="num-r" style="color:#2ed573">+5 KB</td>
+<td class="num-r">149</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00630bd0 std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt;::vector(std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; const&amp;) eagle_main">
+<td>25</td><td>0x00630bd0</td>
+<td style="color:#2ed573;font-weight:600;">std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt;::vector(std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; const&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">303</td>
+<td class="num-r">+303</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">608</td>
+<td class="num-r">305</td>
+<td class="num-r">50%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x0068d108 std::map&lt;unsigned int, unsigned int, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, unsigned int&gt; &gt; &gt;::operator[](unsigned int const&amp;) eagle_main">
+<td>26</td><td>0x0068d108</td>
+<td style="color:#2ed573;font-weight:600;">std::map&lt;unsigned int, unsigned int, std::less&lt;unsigned int&gt;, std::allocator&lt;std::pair&lt;unsigned int const, unsigned int&gt; &gt; &gt;::operator[](unsigned int const&amp;)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">194</td>
+<td class="num-r">+194</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">194</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008bde64 gcpslobjectfactory::registerenumvalue(unsigned int, unsigned int, unsigned int) eagle_main">
+<td>27</td><td>0x008bde64</td>
+<td style="color:#2ed573;font-weight:600;">GCPSLObjectFactory::RegisterEnumValue(unsigned int, unsigned int, unsigned int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">101</td>
+<td class="num-r">+101</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">101</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x76f714cb  ld-2.31.so">
+<td>28</td><td>0x76f714cb</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">ld-2.31.so</td>
+<td class="num-r">29</td>
+<td class="num-r">+29</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">29</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00753400 iosfactory::createmutex(char const*) eagle_main">
+<td>29</td><td>0x00753400</td>
+<td style="color:#2ed573;font-weight:600;">IOSFactory::CreateMutex(char const*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">178</td>
+<td class="num-r">+178</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">178</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c6c438 linuxib2async::internalread(ib2_pkt**) eagle_main">
+<td>30</td><td>0x00c6c438</td>
+<td style="color:#2ed573;font-weight:600;">LinuxIB2Async::InternalRead(IB2_Pkt**)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">178</td>
+<td class="num-r">+178</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">178</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b61ba3 void std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;::_m_range_insert&lt;std::_rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;(__gnu_cxx::__normal_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;*, std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt; &gt;, std::_rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::_rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::forward_iterator_tag) eagle_main">
+<td>31</td><td>0x00b61ba3</td>
+<td style="color:#2ed573;font-weight:600;">void std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;::_M_range_insert&lt;std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;(__gnu_cxx::__normal_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;*, std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt; &gt;, std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::forward_iterator_tag)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">80</td>
+<td class="num-r">+80</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">80</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b408e7 google::protobuf::descriptorbuilder::descriptorbuilder(google::protobuf::descriptorpool const*, google::protobuf::descriptorpool::tables*, google::protobuf::descriptorpool::errorcollector*) eagle_main">
+<td>32</td><td>0x00b408e7</td>
+<td style="color:#2ed573;font-weight:600;">google::protobuf::DescriptorBuilder::DescriptorBuilder(google::protobuf::DescriptorPool const*, google::protobuf::DescriptorPool::Tables*, google::protobuf::DescriptorPool::ErrorCollector*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">12</td>
+<td class="num-r">+12</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">12</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b237e5 google::protobuf::internal::epscopyinputstream::next(int, int) eagle_main">
+<td>33</td><td>0x00b237e5</td>
+<td style="color:#2ed573;font-weight:600;">google::protobuf::internal::EpsCopyInputStream::Next(int, int)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">1</td>
+<td class="num-r">+1</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">10</td>
+<td class="num-r">9</td>
+<td class="num-r">90%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x7511e00f  libc-2.31.so">
+<td>34</td><td>0x7511e00f</td>
+<td style="color:#2ed573;font-weight:600;">&mdash;</td>
+<td style="color:var(--dim);font-size:10px;">&mdash;</td>
+<td style="color:var(--purple)">libc-2.31.so</td>
+<td class="num-r">1</td>
+<td class="num-r">+1</td>
+<td class="num-r">4 KB</td>
+<td class="num-r" style="color:#2ed573">+4 KB</td>
+<td class="num-r">209</td>
+<td class="num-r">208</td>
+<td class="num-r">99%</td>
+<td class="num-r">3 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00607ca0 hwstandardtimer::createtimer(unsigned int, bool, char const*) eagle_main">
+<td>35</td><td>0x00607ca0</td>
+<td style="color:#2ed573;font-weight:600;">HWStandardTimer::CreateTimer(unsigned int, bool, char const*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">97</td>
+<td class="num-r">+97</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">107</td>
+<td class="num-r">10</td>
+<td class="num-r">9%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00c9db64 gcpslstaticobservableenum&lt;eagleevappdgbypassrestoreconsumer*&gt;::attach(gcpstring const&amp;, eagleevappdgbypassrestoreconsumer*, unsigned long) eagle_main">
+<td>36</td><td>0x00c9db64</td>
+<td style="color:#2ed573;font-weight:600;">GCPSLStaticObservableEnum&lt;EagleEVAPPDGBypassRestoreConsumer*&gt;::Attach(GCPString const&amp;, EagleEVAPPDGBypassRestoreConsumer*, unsigned long)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">106</td>
+<td class="num-r">+106</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">106</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00af7afc eagleappdbreset::performdbreset(mbemeaappapplicationmanager*) eagle_main">
+<td>37</td><td>0x00af7afc</td>
+<td style="color:#2ed573;font-weight:600;">EagleAppDBReset::performDBReset(MBEMEAAppApplicationManager*)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">106</td>
+<td class="num-r">+106</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">106</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x00b44def google::protobuf::(anonymous namespace)::retrieveoptionsassumingrightpool(int, google::protobuf::message const&amp;, std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;*) eagle_main">
+<td>38</td><td>0x00b44def</td>
+<td style="color:#2ed573;font-weight:600;">google::protobuf::(anonymous namespace)::RetrieveOptionsAssumingRightPool(int, google::protobuf::Message const&amp;, std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;*)</td>
+<td style="color:var(--dim);font-size:10px;">descriptor.o:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">156</td>
+<td class="num-r">+156</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">156</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x006f0380 appvirtualperipheral::appvirtualperipheral(unsigned int, unsigned int, egcpfaulttypes) eagle_main">
+<td>39</td><td>0x006f0380</td>
+<td style="color:#2ed573;font-weight:600;">AppVirtualPeripheral::AppVirtualPeripheral(unsigned int, unsigned int, eGCPFaultTypes)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">10</td>
+<td class="num-r">+10</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">10</td>
+<td class="num-r">0</td>
+<td class="num-r">0%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+<tr class=" caller-row" data-search="0x008ae190 gcpslbitset::set(unsigned short) eagle_main">
+<td>40</td><td>0x008ae190</td>
+<td style="color:#2ed573;font-weight:600;">GCPSLBitSet::Set(unsigned short)</td>
+<td style="color:var(--dim);font-size:10px;">??:?</td>
+<td style="color:var(--purple)">Eagle_Main</td>
+<td class="num-r">42</td>
+<td class="num-r">+42</td>
+<td class="num-r">3 KB</td>
+<td class="num-r" style="color:#2ed573">+3 KB</td>
+<td class="num-r">45</td>
+<td class="num-r">3</td>
+<td class="num-r">6%</td>
+<td class="num-r">1 KB</td>
+<td><span class="badge badge-ok">ok</span></td></tr>
+</tbody></table>
+</div>
+<div class="panel" id="panel-2">
+<div class="section-title">Memory Trends Across Snapshots</div>
+<div class="callout callout-blue">1 snapshot(s) available. Top callers by live bytes shown.</div>
+<div style="text-align:center;color:#6b7f99;padding:40px;">Need 2+ snapshots for trend chart. Run longer and collect more data.</div>
+</div>
+<div class="panel" id="panel-3">
+<div class="section-title">Backtrace Samples</div>
+<div class="callout callout-blue">83 backtrace samples from 21 unique callers.</div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; GCPString::InternalAlloc(unsigned int) &mdash; <span style="color:var(--dim)">0x008a9250</span> &mdash; 29 sample(s), sz=35</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x008a9250 &nbsp; <span class="mod">Eagle_Main</span>+0x0040b250
+ &nbsp; &#8594; <span class="func">GCPString::InternalAlloc(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x008a9bac &nbsp; <span class="mod">Eagle_Main</span>+0x0040bbac
+ &nbsp; &#8594; <span class="func">GCPString::operator=(GCPString const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x0068b328 &nbsp; <span class="mod">Eagle_Main</span>+0x001ed328
+ &nbsp; &#8594; <span class="func">AppLanguage::LoadLanguage(GCPString const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x0068bb6c &nbsp; <span class="mod">Eagle_Main</span>+0x001edb6c
+ &nbsp; &#8594; <span class="func">AppLanguage::SetLanguage(GCPString const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x0068be30 &nbsp; <span class="mod">Eagle_Main</span>+0x001ede30
+ &nbsp; &#8594; <span class="func">AppLanguage::Update()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x006017f8 &nbsp; <span class="mod">Eagle_Main</span>+0x001637f8
+ &nbsp; &#8594; <span class="func">HWIPanel::Init()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x008c6e84 &nbsp; <span class="mod">Eagle_Main</span>+0x00428e84
+ &nbsp; &#8594; <span class="func">MBEMEAPanel::Init()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x008c32ac &nbsp; <span class="mod">Eagle_Main</span>+0x004252ac
+ &nbsp; &#8594; <span class="func">MBEMEAPanel::OnNewConfiguration(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x008c47fc &nbsp; <span class="mod">Eagle_Main</span>+0x004267fc
+ &nbsp; &#8594; <span class="func">MBEMEAPanel::OnNewConfigurationFile(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x008c4b4c &nbsp; <span class="mod">Eagle_Main</span>+0x00426b4c
+ &nbsp; &#8594; <span class="func">MBEMEAPanel::CheckConfigFiles(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; 0x0099e66f &mdash; <span style="color:var(--dim)">0x0099e66f</span> &mdash; 11 sample(s), sz=32</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x7574473e &nbsp; <span class="mod">malloc_track.so</span>+0x0000373e
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0099e66e &nbsp; <span class="mod">Eagle_Main</span>+0x0050066e
+ &nbsp; &#8594; <span class="func">mbedtls_mpi_grow</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x0099e71e &nbsp; <span class="mod">Eagle_Main</span>+0x0050071e
+ &nbsp; &#8594; <span class="func">mbedtls_mpi_copy</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x0099edf0 &nbsp; <span class="mod">Eagle_Main</span>+0x00500df0
+ &nbsp; &#8594; <span class="func">mbedtls_mpi_sub_abs</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x0099eeba &nbsp; <span class="mod">Eagle_Main</span>+0x00500eba
+ &nbsp; &#8594; <span class="func">mbedtls_mpi_sub_mpi</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x009a0204 &nbsp; <span class="mod">Eagle_Main</span>+0x00502204
+ &nbsp; &#8594; <span class="func">mbedtls_mpi_inv_mod</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x0099c688 &nbsp; <span class="mod">Eagle_Main</span>+0x004fe688
+ &nbsp; &#8594; <span class="func">ecp_normalize_jac</span>
+ <span class="loc">(ib2crypto_asym_ecp.c:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x0099d530 &nbsp; <span class="mod">Eagle_Main</span>+0x004ff530
+ &nbsp; &#8594; <span class="func">ecp_mul_comb</span>
+ <span class="loc">(ib2crypto_asym_ecp.c:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x0099db4c &nbsp; <span class="mod">Eagle_Main</span>+0x004ffb4c
+ &nbsp; &#8594; <span class="func">mbedtls_ecp_gen_keypair</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x0099b91a &nbsp; <span class="mod">Eagle_Main</span>+0x004fd91a
+ &nbsp; &#8594; <span class="func">CryptoDriverEcMbedTls_GenerateKeys</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x0098f3f4 &nbsp; <span class="mod">Eagle_Main</span>+0x004f13f4
+ &nbsp; &#8594; <span class="func">CryptoKeys_GenerateAsym</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; std::vector&lt;HWEagleIB2BusControllerStates*, std::allocator&lt;HWEagleIB2BusControllerStates*&gt; &gt;::push_back(HWEagleIB2BusControllerStates* const&amp;) &mdash; <span style="color:var(--dim)">0x0090ac44</span> &mdash; 9 sample(s), sz=8</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0090ac44 &nbsp; <span class="mod">Eagle_Main</span>+0x0046cc44
+ &nbsp; &#8594; <span class="func">std::vector&lt;HWEagleIB2BusControllerStates*, std::allocator&lt;HWEagleIB2BusControllerStates*&gt; &gt;::push_back(HWEagleIB2BusControllerStates* const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00909d50 &nbsp; <span class="mod">Eagle_Main</span>+0x0046bd50
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusControllerStateMachine::WorkerFunction()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x008fc8c0 &nbsp; <span class="mod">Eagle_Main</span>+0x0045e8c0
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusController::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; DLLQueueType&lt;DataPriorityQueue&lt;HWEagleIB2BusControllerStates*&gt;*, 0&gt;::AddTail(DataPriorityQueue&lt;HWEagleIB2BusControllerStates*&gt;*) &mdash; <span style="color:var(--dim)">0x0090a7e4</span> &mdash; 6 sample(s), sz=12</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0090a7e4 &nbsp; <span class="mod">Eagle_Main</span>+0x0046c7e4
+ &nbsp; &#8594; <span class="func">DLLQueueType&lt;DataPriorityQueue&lt;HWEagleIB2BusControllerStates*&gt;*, 0&gt;::AddTail(DataPriorityQueue&lt;HWEagleIB2BusControllerStates*&gt;*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x0090a9c0 &nbsp; <span class="mod">Eagle_Main</span>+0x0046c9c0
+ &nbsp; &#8594; <span class="func">PriorityQueue&lt;HWEagleIB2BusControllerStates*, DLLQueueType, 0u&gt;::EnQueue(HWEagleIB2BusControllerStates*, unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00909b14 &nbsp; <span class="mod">Eagle_Main</span>+0x0046bb14
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusControllerStateMachine::AddStateToActiveQueue(HWEagleIB2BusControllerStates*, bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00909f00 &nbsp; <span class="mod">Eagle_Main</span>+0x0046bf00
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusControllerStateMachine::WorkerFunction()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x008fc8c0 &nbsp; <span class="mod">Eagle_Main</span>+0x0045e8c0
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusController::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; PriorityQueue&lt;HWEagleIB2BusControllerStates*, DLLQueueType, 0u&gt;::EnQueue(HWEagleIB2BusControllerStates*, unsigned int) &mdash; <span style="color:var(--dim)">0x0090a934</span> &mdash; 5 sample(s), sz=8</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0090a934 &nbsp; <span class="mod">Eagle_Main</span>+0x0046c934
+ &nbsp; &#8594; <span class="func">PriorityQueue&lt;HWEagleIB2BusControllerStates*, DLLQueueType, 0u&gt;::EnQueue(HWEagleIB2BusControllerStates*, unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00909b14 &nbsp; <span class="mod">Eagle_Main</span>+0x0046bb14
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusControllerStateMachine::AddStateToActiveQueue(HWEagleIB2BusControllerStates*, bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00909f00 &nbsp; <span class="mod">Eagle_Main</span>+0x0046bf00
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusControllerStateMachine::WorkerFunction()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x008fc8c0 &nbsp; <span class="mod">Eagle_Main</span>+0x0045e8c0
+ &nbsp; &#8594; <span class="func">HWEagleIB2BusController::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; CMsg::Set(unsigned char const*, unsigned int) &mdash; <span style="color:var(--dim)">0x00786e88</span> &mdash; 4 sample(s), sz=7</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00786e88 &nbsp; <span class="mod">Eagle_Main</span>+0x002e8e88
+ &nbsp; &#8594; <span class="func">CMsg::Set(unsigned char const*, unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00923360 &nbsp; <span class="mod">Eagle_Main</span>+0x00485360
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::SendReadADCRequest()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00923890 &nbsp; <span class="mod">Eagle_Main</span>+0x00485890
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::Tick()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x008d03a0 &nbsp; <span class="mod">Eagle_Main</span>+0x004323a0
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueManager::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; std::__cxx11::regex_traits&lt;char&gt;::transform_primary&lt;char const*&gt;(char const*, char const*) const &mdash; <span style="color:var(--dim)">0x007602cc</span> &mdash; 3 sample(s), sz=1</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x007602cc &nbsp; <span class="mod">Eagle_Main</span>+0x002c22cc
+ &nbsp; &#8594; <span class="func">std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; std::__cxx11::regex_traits&lt;char&gt;::transform_primary&lt;char const*&gt;(char const*, char const*) const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x007626d8 &nbsp; <span class="mod">Eagle_Main</span>+0x002c46d8
+ &nbsp; &#8594; <span class="func">std::__detail::_BracketMatcher&lt;std::__cxx11::regex_traits&lt;char&gt;, false, false&gt;::_M_apply(char, std::integral_constant&lt;bool, false&gt;) const::{lambda()#1}::operator()() const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00763dfc &nbsp; <span class="mod">Eagle_Main</span>+0x002c5dfc
+ &nbsp; &#8594; <span class="func">std::__detail::_BracketMatcher&lt;std::__cxx11::regex_traits&lt;char&gt;, false, false&gt;::_M_ready()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x007640dc &nbsp; <span class="mod">Eagle_Main</span>+0x002c60dc
+ &nbsp; &#8594; <span class="func">void std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_insert_bracket_matcher&lt;false, false&gt;(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00764e84 &nbsp; <span class="mod">Eagle_Main</span>+0x002c6e84
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_bracket_expression()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x0076544c &nbsp; <span class="mod">Eagle_Main</span>+0x002c744c
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_atom()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x00765504 &nbsp; <span class="mod">Eagle_Main</span>+0x002c7504
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_alternative()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x00765534 &nbsp; <span class="mod">Eagle_Main</span>+0x002c7534
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_alternative()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x007655f4 &nbsp; <span class="mod">Eagle_Main</span>+0x002c75f4
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_M_disjunction()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x00765a4c &nbsp; <span class="mod">Eagle_Main</span>+0x002c7a4c
+ &nbsp; &#8594; <span class="func">std::__detail::_Compiler&lt;std::__cxx11::regex_traits&lt;char&gt; &gt;::_Compiler(char const*, char const*, std::locale const&amp;, std::regex_constants::syntax_option_type)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; DLLQueueType&lt;CMsg*, 0&gt;::AddTail(CMsg*) &mdash; <span style="color:var(--dim)">0x00924090</span> &mdash; 2 sample(s), sz=12</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00924090 &nbsp; <span class="mod">Eagle_Main</span>+0x00486090
+ &nbsp; &#8594; <span class="func">DLLQueueType&lt;CMsg*, 0&gt;::AddTail(CMsg*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x0092417c &nbsp; <span class="mod">Eagle_Main</span>+0x0048617c
+ &nbsp; &#8594; <span class="func">FIFOQueue&lt;CMsg*, DLLQueueType, 0u&gt;::EnQueue(CMsg*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x0090f93c &nbsp; <span class="mod">Eagle_Main</span>+0x0047193c
+ &nbsp; &#8594; <span class="func">HWMCCBusController::SendADCRequestMessage(CMsg*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x0092336c &nbsp; <span class="mod">Eagle_Main</span>+0x0048536c
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::SendReadADCRequest()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00923890 &nbsp; <span class="mod">Eagle_Main</span>+0x00485890
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::Tick()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x008d03a0 &nbsp; <span class="mod">Eagle_Main</span>+0x004323a0
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueManager::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; CMsg::SetLength(unsigned int) &mdash; <span style="color:var(--dim)">0x00787154</span> &mdash; 2 sample(s), sz=7</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00787154 &nbsp; <span class="mod">Eagle_Main</span>+0x002e9154
+ &nbsp; &#8594; <span class="func">CMsg::SetLength(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00923350 &nbsp; <span class="mod">Eagle_Main</span>+0x00485350
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::SendReadADCRequest()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00923890 &nbsp; <span class="mod">Eagle_Main</span>+0x00485890
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::Tick()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x008d03a0 &nbsp; <span class="mod">Eagle_Main</span>+0x004323a0
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueManager::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; 0x00b61e37 &mdash; <span style="color:var(--dim)">0x00b61e37</span> &mdash; 1 sample(s), sz=50</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00b61e36 &nbsp; <span class="mod">Eagle_Main</span>+0x006c3e36
+ &nbsp; &#8594; <span class="func">void std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;::_M_range_insert&lt;std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt;(__gnu_cxx::__normal_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;*, std::vector&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::allocator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt; &gt; &gt;, std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::_Rb_tree_const_iterator&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::forward_iterator_tag)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00b63716 &nbsp; <span class="mod">Eagle_Main</span>+0x006c5716
+ &nbsp; &#8594; <span class="func">google::protobuf::UninterpretedOption::GetMetadata() const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00b609a4 &nbsp; <span class="mod">Eagle_Main</span>+0x006c29a4
+ &nbsp; &#8594; <span class="func">std::_Rb_tree&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt;, std::pair&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const, std::pair&lt;void const*, int&gt; &gt;, std::_Select1st&lt;std::pair&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const, std::pair&lt;void const*, int&gt; &gt; &gt;, std::less&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const, std::pair&lt;void const*, int&gt; &gt; &gt; &gt;::_M_erase(std::_Rb_tree_node&lt;std::pair&lt;std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const, std::pair&lt;void const*, int&gt; &gt; &gt;*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00b3d38c &nbsp; <span class="mod">Eagle_Main</span>+0x0069f38c
+ &nbsp; &#8594; <span class="func">google::protobuf::Descriptor::FindExtensionByLowercaseName(std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const&amp;) const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00b87a20 &nbsp; <span class="mod">Eagle_Main</span>+0x006e9a20
+ &nbsp; &#8594; <span class="func">google::protobuf::Reflection::SetRepeatedInt32(google::protobuf::Message*, google::protobuf::FieldDescriptor const*, int, int) const</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; std::vector&lt;unsigned int, std::allocator&lt;unsigned int&gt; &gt;::push_back(unsigned int const&amp;) &mdash; <span style="color:var(--dim)">0x006a5db4</span> &mdash; 1 sample(s), sz=4</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x006a5db4 &nbsp; <span class="mod">Eagle_Main</span>+0x00207db4
+ &nbsp; &#8594; <span class="func">std::vector&lt;unsigned int, std::allocator&lt;unsigned int&gt; &gt;::push_back(unsigned int const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x008ac0d8 &nbsp; <span class="mod">Eagle_Main</span>+0x0040e0d8
+ &nbsp; &#8594; <span class="func">GCPStringSplit::FindDelimiters()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x008ac174 &nbsp; <span class="mod">Eagle_Main</span>+0x0040e174
+ &nbsp; &#8594; <span class="func">GCPStringSplit::GCPStringSplit(GCPString const&amp;, char)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00c97918 &nbsp; <span class="mod">Eagle_Main</span>+0x007f9918
+ &nbsp; &#8594; <span class="func">EagleEVAPPPartitionAlarm::ClassType()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c96ef0 &nbsp; <span class="mod">Eagle_Main</span>+0x007f8ef0
+ &nbsp; &#8594; <span class="func">GCPSLStaticObservableType&lt;EagleEVAPPPartitionAlarmConsumer*&gt;::Detach(EagleEVAPPPartitionAlarmConsumer*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x00c96f7c &nbsp; <span class="mod">Eagle_Main</span>+0x007f8f7c
+ &nbsp; &#8594; <span class="func">std::multimap&lt;unsigned long, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt;, std::less&lt;unsigned long&gt;, std::allocator&lt;std::pair&lt;unsigned long const, std::pair&lt;EagleEVAPPPartitionAlarmConsumer*, std::vector&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, std::allocator&lt;std::pair&lt;unsigned long, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt; &gt;::~multimap()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x006e336c &nbsp; <span class="mod">Eagle_Main</span>+0x0024536c
+ &nbsp; &#8594; <span class="func">AppEventLog::AddEvConsumer(GCPSLCreatorType&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x006e42f0 &nbsp; <span class="mod">Eagle_Main</span>+0x002462f0
+ &nbsp; &#8594; <span class="func">AppEventLog::Load()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x00690ef4 &nbsp; <span class="mod">Eagle_Main</span>+0x001f2ef4
+ &nbsp; &#8594; <span class="func">AppEventLogManager::Load()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x009bff14 &nbsp; <span class="mod">Eagle_Main</span>+0x00521f14
+ &nbsp; &#8594; <span class="func">MBEMEAAppEventLogManager::Load()</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; void std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt;::_M_realloc_insert&lt;unsigned long const&amp;&gt;(__gnu_cxx::__normal_iterator&lt;unsigned long*, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, unsigned long const&amp;) &mdash; <span style="color:var(--dim)">0x006305d4</span> &mdash; 1 sample(s), sz=4</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x006305d4 &nbsp; <span class="mod">Eagle_Main</span>+0x001925d4
+ &nbsp; &#8594; <span class="func">void std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt;::_M_realloc_insert&lt;unsigned long const&amp;&gt;(__gnu_cxx::__normal_iterator&lt;unsigned long*, std::vector&lt;unsigned long, std::allocator&lt;unsigned long&gt; &gt; &gt;, unsigned long const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00c8eb00 &nbsp; <span class="mod">Eagle_Main</span>+0x007f0b00
+ &nbsp; &#8594; <span class="func">non-virtual thunk to EagleEVAPPVirtualPeripheral::GetSubTypeString()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00c8ecd8 &nbsp; <span class="mod">Eagle_Main</span>+0x007f0cd8
+ &nbsp; &#8594; <span class="func">CreateEagleEVAPPVirtualPeripheral(GCPSLCreatorType&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00c8ed74 &nbsp; <span class="mod">Eagle_Main</span>+0x007f0d74
+ &nbsp; &#8594; <span class="func">EagleEVAPPVirtualPeripheral::DoUpdate(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c8e860 &nbsp; <span class="mod">Eagle_Main</span>+0x007f0860
+ &nbsp; &#8594; <span class="func">GCPSLStaticObservableEnum&lt;EagleEVAPPVirtualPeripheralConsumer*&gt;::Attach(GCPString const&amp;, EagleEVAPPVirtualPeripheralConsumer*, unsigned long)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x00c8e8ec &nbsp; <span class="mod">Eagle_Main</span>+0x007f08ec
+ &nbsp; &#8594; <span class="func">EagleEVAPPVirtualPeripheral::Clone() const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x008a7690 &nbsp; <span class="mod">Eagle_Main</span>+0x00409690
+ &nbsp; &#8594; <span class="func">GCPEVConsumerGroup::AddEvConsumer(GCPSLCreatorType&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x008a7ac0 &nbsp; <span class="mod">Eagle_Main</span>+0x00409ac0
+ &nbsp; &#8594; <span class="func">GCPEVConsumerGroup::AddEvConsumer(unsigned int, unsigned int, GCPString const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x008345e0 &nbsp; <span class="mod">Eagle_Main</span>+0x003965e0
+ &nbsp; &#8594; <span class="func">GCPEVConsumerManager::Load()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x006e1354 &nbsp; <span class="mod">Eagle_Main</span>+0x00243354
+ &nbsp; &#8594; <span class="func">AppApplicationManager::Load()</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; EagleTriggerAnyPartitionAlarm::OnAppPartitionAlarm(GCPEVAPPPartitionAlarm*) &mdash; <span style="color:var(--dim)">0x00af2a0c</span> &mdash; 1 sample(s), sz=17</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00af2a0c &nbsp; <span class="mod">Eagle_Main</span>+0x00654a0c
+ &nbsp; &#8594; <span class="func">EagleTriggerAnyPartitionAlarm::OnAppPartitionAlarm(GCPEVAPPPartitionAlarm*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x753386a4 &nbsp; <span class="mod">libstdc++.so.6.0.28</span>+0x000e16a4
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00cd4408 &nbsp; <span class="mod">Eagle_Main</span>+0x00836408
+ &nbsp; &#8594; <span class="func">NumberToString::isNumeric(std::__cxx11::basic_string&lt;char, std::char_traits&lt;char&gt;, std::allocator&lt;char&gt; &gt; const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00ccd97c &nbsp; <span class="mod">Eagle_Main</span>+0x0082f97c
+ &nbsp; &#8594; <span class="func">internalJSONNode::FetchNode() const</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; GCPSLKeyValueList::Add(unsigned int, char const*) &mdash; <span style="color:var(--dim)">0x008af5dc</span> &mdash; 1 sample(s), sz=16</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x008af5dc &nbsp; <span class="mod">Eagle_Main</span>+0x004115dc
+ &nbsp; &#8594; <span class="func">GCPSLKeyValueList::Add(unsigned int, char const*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00a079c0 &nbsp; <span class="mod">Eagle_Main</span>+0x005699c0
+ &nbsp; &#8594; <span class="func">EagleAppAlarmReporting::GetExtDescription(EagleAppAlarmReportingData*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00a0d9a4 &nbsp; <span class="mod">Eagle_Main</span>+0x0056f9a4
+ &nbsp; &#8594; <span class="func">EagleAppAlarmReporting::PrepareFaultReport(unsigned int, AppFormatEventData&amp;, AppPartition*, AppFaultRelease const*, unsigned int&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00a10200 &nbsp; <span class="mod">Eagle_Main</span>+0x00572200
+ &nbsp; &#8594; <span class="func">EagleAppAlarmReporting::FaultReporting(AppFaultRelease const*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x009e428c &nbsp; <span class="mod">Eagle_Main</span>+0x0054628c
+ &nbsp; &#8594; <span class="func">MBEMEAAppPartition::OnFault(AppFaultRelease*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x00707008 &nbsp; <span class="mod">Eagle_Main</span>+0x00269008
+ &nbsp; &#8594; <span class="func">AppPartitionMember::Fault(AppVirtualDevice*, eGCPFaultTypes, eGCPFaultEffects)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x00707cb4 &nbsp; <span class="mod">Eagle_Main</span>+0x00269cb4
+ &nbsp; &#8594; <span class="func">AppPartitionMember::OnFault(AppVirtualDevice*, eGCPFaultTypes, eGCPFaultEffects)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x009c1874 &nbsp; <span class="mod">Eagle_Main</span>+0x00523874
+ &nbsp; &#8594; <span class="func">EagleAppVirtualPeripheral::OnFault(eGCPFaultTypes, bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x0098a248 &nbsp; <span class="mod">Eagle_Main</span>+0x004ec248
+ &nbsp; &#8594; <span class="func">EVHWOnboardPower::DoUpdate(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x0098a340 &nbsp; <span class="mod">Eagle_Main</span>+0x004ec340
+ &nbsp; &#8594; <span class="func">EVHWOnboardPower::Notify()</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; HWMCCBusController::SendADCRequestMessage(CMsg*) &mdash; <span style="color:var(--dim)">0x0090f8cc</span> &mdash; 1 sample(s), sz=16</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0090f8cc &nbsp; <span class="mod">Eagle_Main</span>+0x004718cc
+ &nbsp; &#8594; <span class="func">HWMCCBusController::SendADCRequestMessage(CMsg*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x0092336c &nbsp; <span class="mod">Eagle_Main</span>+0x0048536c
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::SendReadADCRequest()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00923890 &nbsp; <span class="mod">Eagle_Main</span>+0x00485890
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueLowLevel::Tick()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x008d03a0 &nbsp; <span class="mod">Eagle_Main</span>+0x004323a0
+ &nbsp; &#8594; <span class="func">HWOnboardPowerAnalogueManager::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; CMsg::operator[](int) &mdash; <span style="color:var(--dim)">0x00787010</span> &mdash; 1 sample(s), sz=128</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00787010 &nbsp; <span class="mod">Eagle_Main</span>+0x002e9010
+ &nbsp; &#8594; <span class="func">CMsg::operator[](int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00afe8d0 &nbsp; <span class="mod">Eagle_Main</span>+0x006608d0
+ &nbsp; &#8594; <span class="func">CMsgMCCSend::SetMCCCoreSyncPayload(unsigned char*, int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00910f5c &nbsp; <span class="mod">Eagle_Main</span>+0x00472f5c
+ &nbsp; &#8594; <span class="func">HWMCCBusController::ProcessMCCMessage(CMsgMCCReceive*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x009111d4 &nbsp; <span class="mod">Eagle_Main</span>+0x004731d4
+ &nbsp; &#8594; <span class="func">HWMCCBusController::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; GCPEvent::SetAttribute(unsigned int, GCPString const&amp;) &mdash; <span style="color:var(--dim)">0x0084e814</span> &mdash; 1 sample(s), sz=16</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x0084e814 &nbsp; <span class="mod">Eagle_Main</span>+0x003b0814
+ &nbsp; &#8594; <span class="func">GCPEvent::SetAttribute(unsigned int, GCPString const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x009ca364 &nbsp; <span class="mod">Eagle_Main</span>+0x0052c364
+ &nbsp; &#8594; <span class="func">EagleAppVirtualInputDouble::OnHWInput(GCPEVHWInput*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00847d00 &nbsp; <span class="mod">Eagle_Main</span>+0x003a9d00
+ &nbsp; &#8594; <span class="func">GCPEVHWInput::DoUpdate(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00847df8 &nbsp; <span class="mod">Eagle_Main</span>+0x003a9df8
+ &nbsp; &#8594; <span class="func">GCPEVHWInput::Notify()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x006e23fc &nbsp; <span class="mod">Eagle_Main</span>+0x002443fc
+ &nbsp; &#8594; <span class="func">AppEventDispatcher::Dispatch()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x0068d91c &nbsp; <span class="mod">Eagle_Main</span>+0x001ef91c
+ &nbsp; &#8594; <span class="func">IApplication::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x009a7e58 &nbsp; <span class="mod">Eagle_Main</span>+0x00509e58
+ &nbsp; &#8594; <span class="func">MBEMEAApplication::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; GCPSLKeyCollection&lt;STHelper*&gt;::AddItem(unsigned long, STHelper*) &mdash; <span style="color:var(--dim)">0x00608ff8</span> &mdash; 1 sample(s), sz=24</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00608ff8 &nbsp; <span class="mod">Eagle_Main</span>+0x0016aff8
+ &nbsp; &#8594; <span class="func">GCPSLKeyCollection&lt;STHelper*&gt;::AddItem(unsigned long, STHelper*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00608368 &nbsp; <span class="mod">Eagle_Main</span>+0x0016a368
+ &nbsp; &#8594; <span class="func">HWStandardTimer::InternalAttachTimers()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00608638 &nbsp; <span class="mod">Eagle_Main</span>+0x0016a638
+ &nbsp; &#8594; <span class="func">HWStandardTimer::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x00c71c8c &nbsp; <span class="mod">Eagle_Main</span>+0x007d3c8c
+ &nbsp; &#8594; <span class="func">ITask::Stop(bool)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; GCPSLKeyValueList::operator=(GCPSLKeyValueList const&amp;) &mdash; <span style="color:var(--dim)">0x008af2cc</span> &mdash; 1 sample(s), sz=16</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x008af2cc &nbsp; <span class="mod">Eagle_Main</span>+0x004112cc
+ &nbsp; &#8594; <span class="func">GCPSLKeyValueList::operator=(GCPSLKeyValueList const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x0084ebac &nbsp; <span class="mod">Eagle_Main</span>+0x003b0bac
+ &nbsp; &#8594; <span class="func">GCPEvent::GCPEvent(GCPEvent const&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x0086ca98 &nbsp; <span class="mod">Eagle_Main</span>+0x003cea98
+ &nbsp; &#8594; <span class="func">GCPEVAPPVirtualInput::Clone() const</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[5]</span> 
+0x006922d0 &nbsp; <span class="mod">Eagle_Main</span>+0x001f42d0
+ &nbsp; &#8594; <span class="func">AppLogEntry::AppLogEntry(GCPEvent*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[6]</span> 
+0x006e31d0 &nbsp; <span class="mod">Eagle_Main</span>+0x002451d0
+ &nbsp; &#8594; <span class="func">AppEventLog::OnEvent(GCPEvent*, GCPEventConsumer*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[7]</span> 
+0x00a690a4 &nbsp; <span class="mod">Eagle_Main</span>+0x005cb0a4
+ &nbsp; &#8594; <span class="func">MBEMEAAppEventLogEN::IsDuplicateEvent(GCPEvent*)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[8]</span> 
+0x0086d3b0 &nbsp; <span class="mod">Eagle_Main</span>+0x003cf3b0
+ &nbsp; &#8594; <span class="func">GCPEVAPPVirtualInput::DoUpdate(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[9]</span> 
+0x006e2484 &nbsp; <span class="mod">Eagle_Main</span>+0x00244484
+ &nbsp; &#8594; <span class="func">AppEventDispatcher::Dispatch()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[10]</span> 
+0x0068d91c &nbsp; <span class="mod">Eagle_Main</span>+0x001ef91c
+ &nbsp; &#8594; <span class="func">IApplication::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[11]</span> 
+0x009a7e58 &nbsp; <span class="mod">Eagle_Main</span>+0x00509e58
+ &nbsp; &#8594; <span class="func">MBEMEAApplication::Run()</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+<div class="bt-section">
+<div class="bt-header" onclick="this.nextElementSibling.classList.toggle('open')">
+&#9654; jsonChildren::erase(JSONNode**&amp;) &mdash; <span style="color:var(--dim)">0x00cb9ea8</span> &mdash; 1 sample(s), sz=40</div>
+<div class="bt-body">
+<div class="bt-frame"><span class="idx">[0]</span> 
+0x7574439c &nbsp; <span class="mod">malloc_track.so</span>+0x0000339c
+</div>
+<div class="bt-frame"><span class="idx">[1]</span> 
+0x757449c2 &nbsp; <span class="mod">malloc_track.so</span>+0x000039c2
+</div>
+<div class="bt-frame"><span class="idx">[2]</span> 
+0x00cb9ea8 &nbsp; <span class="mod">Eagle_Main</span>+0x0081bea8
+ &nbsp; &#8594; <span class="func">jsonChildren::erase(JSONNode**&amp;)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[3]</span> 
+0x00cd2c8c &nbsp; <span class="mod">Eagle_Main</span>+0x00834c8c
+ &nbsp; &#8594; <span class="func">jsonChildren::reserve(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+<div class="bt-frame"><span class="idx">[4]</span> 
+0x00cd2dbc &nbsp; <span class="mod">Eagle_Main</span>+0x00834dbc
+ &nbsp; &#8594; <span class="func">jsonChildren::reserve(unsigned int)</span>
+ <span class="loc">(??:?)</span>
+</div>
+</div></div>
+</div>
+<div class="panel" id="panel-4">
+<div class="section-title">Raw Log Files</div>
+<div class="raw-tabs">
+<button class="raw-tab active" onclick="showRawTab(0)">dump</button>
+<button class="raw-tab" onclick="showRawTab(1)">log</button>
+<button class="raw-tab" onclick="showRawTab(2)">btrace</button>
+<button class="raw-tab" onclick="showRawTab(3)">maps</button>
+<button class="raw-tab" onclick="showRawTab(4)">summary</button>
+</div>
+<pre class="raw-pre" id="raw-0" style="display:block">
+================================================================================
+  malloc_track v11  |  SNAPSHOT #1  |  Elapsed: 0m 0s  |  VmData: 61108 kB
+  Total allocs: 500000  |  Total frees tracked: 451742  |  PtrMap used: 47707/2097152  |  Evictions: 0
+================================================================================
+  Caller         Live_Cnt   D_LiveCnt   Live_Bytes   D_LiveBytes   AllocCnt   FreeCnt   AvgSz   Status
+  (call addr)    (net now)  (change)    (net bytes)  (change)      (total)    (total)   (each)  (verdict)
+  ============  =========  ==========  ===========  ============  =========  ========  ======  ==========
+  0x00beb2e8  4506 +4506  1441824 +1441824  16750  12244  196  ok
+  0x008a9250  12431 +12431  328837 +328837  274867  262436  34  ok
+  0x754c6f2f  7031 +7031  185254 +185254  27870  20839  92  ok
+  0x008b7c14  2885 +2885  103860 +103860  2885  0  36  ok
+  0x750ffff3  141 +141  73320 +73320  141  0  520  ok
+  0x0068cb7c  1460 +1460  52560 +52560  1460  0  36  ok
+  0x00b0aa6b  1879 +1879  51875 +51875  3358  1479  33  ok
+  0x0068d368  6 +6  37232 +37232  31  25  2387  ok
+  0x00beb29c  274 +274  35312 +35312  1696  1422  638  ok
+  0x008be03c  1263 +1263  30312 +30312  1263  0  24  ok
+  0x00b630b3  544 +544  26112 +26112  544  0  48  ok
+  0x008be35c  923 +923  22152 +22152  930  7  24  ok
+  0x752d0a0d  1 +1  20224 +20224  1  0  20224  ok
+  0x00a199a4  4 +4  17184 +17184  4  0  4296  ok
+  0x006e33b4  1044 +1044  12528 +12528  1044  0  12  ok
+  0x009c7370  12 +12  11856 +11856  12  0  988  ok
+  0x00c6b8cc  178 +178  7832 +7832  178  0  44  ok
+  0x00a9b898  196 +196  7056 +7056  196  0  36  ok
+  0x00c9bc68  194 +194  6984 +6984  194  0  36  ok
+  0x006308a8  1524 +1524  6096 +6096  3718  2194  4  ok
+  0x754c35ad  3 +3  5632 +5632  16  13  736  ok
+  0x00c6b1a4  5 +5  5520 +5520  5  0  1104  ok
+  0x00c96f70  149 +149  5364 +5364  149  0  36  ok
+  0x00c97504  149 +149  5364 +5364  149  0  36  ok
+  0x00630bd0  303 +303  4848 +4848  608  305  16  ok
+  0x0068d108  194 +194  4656 +4656  194  0  24  ok
+  0x008bde64  101 +101  4444 +4444  101  0  44  ok
+  0x76f714cb  29 +29  4408 +4408  29  0  152  ok
+  0x00753400  178 +178  4272 +4272  178  0  24  ok
+  0x00c6c438  178 +178  4272 +4272  178  0  24  ok
+  0x00b61ba3  80 +80  4160 +4160  80  0  52  ok
+  0x00b408e7  12 +12  4112 +4112  12  0  342  ok
+  0x00b237e5  1 +1  4096 +4096  10  9  818  ok
+  0x7511e00f  1 +1  4096 +4096  209  208  3919  ok
+  0x00607ca0  97 +97  3880 +3880  107  10  40  ok
+  0x00c9db64  106 +106  3816 +3816  106  0  36  ok
+  0x00af7afc  106 +106  3816 +3816  106  0  36  ok
+  0x00b44def  156 +156  3744 +3744  156  0  24  ok
+  0x006f0380  10 +10  3544 +3544  10  0  354  ok
+  0x008ae190  42 +42  3132 +3132  45  3  69  ok
+
+  [RESOLVE] Top leaker addr2line command:
+    arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x00beb2e8
+  [TARGET] For deep trace, restart with:
+    MALLOC_TRACK_TARGET=0x00beb2e8 LD_PRELOAD=/tmp/malloc_track.so &lt;app&gt;
+
+  ================================================================
+  HOW TO INVESTIGATE A MEMORY LEAK
+  ================================================================
+  1. Wait for 3+ snapshots (each is ~500K allocs apart).
+  2. Look at D_LiveBytes column: consistent +N = likely leak.
+  3. Status flags:  *** LEAK *** = urgent,  * suspect * = investigate.
+  4. Copy the Caller address (0x...) from the top row.
+  5. Resolve it to source code:
+       arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x&lt;addr&gt;
+     (For PIE binaries, subtract the PIE base from malloc_track_maps.txt first)
+  6. For full call stacks, run resolve_leaks.sh or restart with:
+       MALLOC_TRACK_TARGET=0x&lt;addr&gt; LD_PRELOAD=/tmp/malloc_track.so &lt;app&gt;
+  7. Output files:
+       /tmp/malloc_track_log.txt      - All snapshots (append log)
+       /tmp/malloc_track_dump.txt     - Latest snapshot only
+       /tmp/malloc_track_btrace.txt   - Sampled backtraces
+       /tmp/malloc_track_maps.txt     - Process memory map
+       /tmp/malloc_track_summary.txt  - Final verdict (on exit)
+  ================================================================
+</pre>
+<pre class="raw-pre" id="raw-1" style="display:none">
+================================================================================
+  malloc_track v11  |  SNAPSHOT #1  |  Elapsed: 0m 0s  |  VmData: 61108 kB
+  Total allocs: 500000  |  Total frees tracked: 451742  |  PtrMap used: 47707/2097152  |  Evictions: 0
+================================================================================
+  Caller         Live_Cnt   D_LiveCnt   Live_Bytes   D_LiveBytes   AllocCnt   FreeCnt   AvgSz   Status
+  (call addr)    (net now)  (change)    (net bytes)  (change)      (total)    (total)   (each)  (verdict)
+  ============  =========  ==========  ===========  ============  =========  ========  ======  ==========
+  0x00beb2e8  4506 +4506  1441824 +1441824  16750  12244  196  ok
+  0x008a9250  12431 +12431  328837 +328837  274867  262436  34  ok
+  0x754c6f2f  7031 +7031  185254 +185254  27870  20839  92  ok
+  0x008b7c14  2885 +2885  103860 +103860  2885  0  36  ok
+  0x750ffff3  141 +141  73320 +73320  141  0  520  ok
+  0x0068cb7c  1460 +1460  52560 +52560  1460  0  36  ok
+  0x00b0aa6b  1879 +1879  51875 +51875  3358  1479  33  ok
+  0x0068d368  6 +6  37232 +37232  31  25  2387  ok
+  0x00beb29c  274 +274  35312 +35312  1696  1422  638  ok
+  0x008be03c  1263 +1263  30312 +30312  1263  0  24  ok
+  0x00b630b3  544 +544  26112 +26112  544  0  48  ok
+  0x008be35c  923 +923  22152 +22152  930  7  24  ok
+  0x752d0a0d  1 +1  20224 +20224  1  0  20224  ok
+  0x00a199a4  4 +4  17184 +17184  4  0  4296  ok
+  0x006e33b4  1044 +1044  12528 +12528  1044  0  12  ok
+  0x009c7370  12 +12  11856 +11856  12  0  988  ok
+  0x00c6b8cc  178 +178  7832 +7832  178  0  44  ok
+  0x00a9b898  196 +196  7056 +7056  196  0  36  ok
+  0x00c9bc68  194 +194  6984 +6984  194  0  36  ok
+  0x006308a8  1524 +1524  6096 +6096  3718  2194  4  ok
+  0x754c35ad  3 +3  5632 +5632  16  13  736  ok
+  0x00c6b1a4  5 +5  5520 +5520  5  0  1104  ok
+  0x00c96f70  149 +149  5364 +5364  149  0  36  ok
+  0x00c97504  149 +149  5364 +5364  149  0  36  ok
+  0x00630bd0  303 +303  4848 +4848  608  305  16  ok
+  0x0068d108  194 +194  4656 +4656  194  0  24  ok
+  0x008bde64  101 +101  4444 +4444  101  0  44  ok
+  0x76f714cb  29 +29  4408 +4408  29  0  152  ok
+  0x00753400  178 +178  4272 +4272  178  0  24  ok
+  0x00c6c438  178 +178  4272 +4272  178  0  24  ok
+  0x00b61ba3  80 +80  4160 +4160  80  0  52  ok
+  0x00b408e7  12 +12  4112 +4112  12  0  342  ok
+  0x00b237e5  1 +1  4096 +4096  10  9  818  ok
+  0x7511e00f  1 +1  4096 +4096  209  208  3919  ok
+  0x00607ca0  97 +97  3880 +3880  107  10  40  ok
+  0x00c9db64  106 +106  3816 +3816  106  0  36  ok
+  0x00af7afc  106 +106  3816 +3816  106  0  36  ok
+  0x00b44def  156 +156  3744 +3744  156  0  24  ok
+  0x006f0380  10 +10  3544 +3544  10  0  354  ok
+  0x008ae190  42 +42  3132 +3132  45  3  69  ok
+
+  [RESOLVE] Top leaker addr2line command:
+    arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x00beb2e8
+  [TARGET] For deep trace, restart with:
+    MALLOC_TRACK_TARGET=0x00beb2e8 LD_PRELOAD=/tmp/malloc_track.so &lt;app&gt;
+</pre>
+<pre class="raw-pre" id="raw-2" style="display:none">BT#1 alloc#10000 caller=0x00b61e37 (Eagle_Main+0x006c3e37) sz=50 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00b61e36  Eagle_Main+0x006c3e36
+  [3] 0x00b63716  Eagle_Main+0x006c5716
+  [4] 0x00b609a4  Eagle_Main+0x006c29a4
+  [5] 0x00b3d38c  Eagle_Main+0x0069f38c
+  [6] 0x00b87a20  Eagle_Main+0x006e9a20
+
+BT#2 alloc#70000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=35 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9bac  Eagle_Main+0x0040bbac
+  [4] 0x0068b328  Eagle_Main+0x001ed328
+  [5] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [6] 0x0068be30  Eagle_Main+0x001ede30
+  [7] 0x006017f8  Eagle_Main+0x001637f8
+  [8] 0x008c6e84  Eagle_Main+0x00428e84
+  [9] 0x008c32ac  Eagle_Main+0x004252ac
+  [10] 0x008c47fc  Eagle_Main+0x004267fc
+  [11] 0x008c4b4c  Eagle_Main+0x00426b4c
+
+BT#3 alloc#80000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=22 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008a9bf8  Eagle_Main+0x0040bbf8
+  [5] 0x0062e6f4  Eagle_Main+0x001906f4
+  [6] 0x00630808  Eagle_Main+0x00192808
+  [7] 0x0068b218  Eagle_Main+0x001ed218
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#4 alloc#90000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#5 alloc#100000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#6 alloc#110000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#7 alloc#120000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=39 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#8 alloc#130000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=37 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#9 alloc#140000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=36 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6af0  Eagle_Main+0x00418af0
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#10 alloc#150000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#11 alloc#160000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#12 alloc#170000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=31 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#13 alloc#180000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#14 alloc#190000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#15 alloc#200000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=27 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#16 alloc#210000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=39 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#17 alloc#220000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#18 alloc#230000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=30 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#19 alloc#240000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=42 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#20 alloc#250000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=31 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6af0  Eagle_Main+0x00418af0
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#21 alloc#260000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#22 alloc#270000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=27 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#23 alloc#280000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=36 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#24 alloc#290000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=36 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b3f0  Eagle_Main+0x001ed3f0
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#25 alloc#300000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=42 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#26 alloc#310000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=38 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x008aa200  Eagle_Main+0x0040c200
+  [6] 0x008b6b58  Eagle_Main+0x00418b58
+  [7] 0x0068b438  Eagle_Main+0x001ed438
+  [8] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [9] 0x0068be30  Eagle_Main+0x001ede30
+  [10] 0x006017f8  Eagle_Main+0x001637f8
+  [11] 0x008c6e84  Eagle_Main+0x00428e84
+
+BT#27 alloc#320000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=21 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008aa11c  Eagle_Main+0x0040c11c
+  [5] 0x0068b5e4  Eagle_Main+0x001ed5e4
+  [6] 0x0068bb6c  Eagle_Main+0x001edb6c
+  [7] 0x0068be30  Eagle_Main+0x001ede30
+  [8] 0x006017f8  Eagle_Main+0x001637f8
+  [9] 0x008c6e84  Eagle_Main+0x00428e84
+  [10] 0x008c32ac  Eagle_Main+0x004252ac
+  [11] 0x008c47fc  Eagle_Main+0x004267fc
+
+BT#28 alloc#330000 caller=0x006a5db4 (Eagle_Main+0x00207db4) sz=4 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x006a5db4  Eagle_Main+0x00207db4
+  [3] 0x008ac0d8  Eagle_Main+0x0040e0d8
+  [4] 0x008ac174  Eagle_Main+0x0040e174
+  [5] 0x00c97918  Eagle_Main+0x007f9918
+  [6] 0x00c96ef0  Eagle_Main+0x007f8ef0
+  [7] 0x00c96f7c  Eagle_Main+0x007f8f7c
+  [8] 0x006e336c  Eagle_Main+0x0024536c
+  [9] 0x006e42f0  Eagle_Main+0x002462f0
+  [10] 0x00690ef4  Eagle_Main+0x001f2ef4
+  [11] 0x009bff14  Eagle_Main+0x00521f14
+
+BT#29 alloc#340000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=17 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008a9348  Eagle_Main+0x0040b348
+  [5] 0x008ac2b4  Eagle_Main+0x0040e2b4
+  [6] 0x00c86e60  Eagle_Main+0x007e8e60
+  [7] 0x00c86d54  Eagle_Main+0x007e8d54
+  [8] 0x00c86de0  Eagle_Main+0x007e8de0
+  [9] 0x006e336c  Eagle_Main+0x0024536c
+  [10] 0x006e42f0  Eagle_Main+0x002462f0
+  [11] 0x00690ef4  Eagle_Main+0x001f2ef4
+
+BT#30 alloc#350000 caller=0x006305d4 (Eagle_Main+0x001925d4) sz=4 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x006305d4  Eagle_Main+0x001925d4
+  [3] 0x00c8eb00  Eagle_Main+0x007f0b00
+  [4] 0x00c8ecd8  Eagle_Main+0x007f0cd8
+  [5] 0x00c8ed74  Eagle_Main+0x007f0d74
+  [6] 0x00c8e860  Eagle_Main+0x007f0860
+  [7] 0x00c8e8ec  Eagle_Main+0x007f08ec
+  [8] 0x008a7690  Eagle_Main+0x00409690
+  [9] 0x008a7ac0  Eagle_Main+0x00409ac0
+  [10] 0x008345e0  Eagle_Main+0x003965e0
+  [11] 0x006e1354  Eagle_Main+0x00243354
+
+BT#31 alloc#360000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=17 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008a9348  Eagle_Main+0x0040b348
+  [5] 0x009b5fa4  Eagle_Main+0x00517fa4
+  [6] 0x0068d620  Eagle_Main+0x001ef620
+  [7] 0x009a7958  Eagle_Main+0x00509958
+  [8] 0x005ff490  Eagle_Main+0x00161490
+  [9] 0x008c6ae0  Eagle_Main+0x00428ae0
+  [10] 0x008c49f8  Eagle_Main+0x004269f8
+  [11] 0x008c4b4c  Eagle_Main+0x00426b4c
+
+BT#32 alloc#370000 caller=0x00af2a0c (Eagle_Main+0x00654a0c) sz=17 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00af2a0c  Eagle_Main+0x00654a0c
+  [3] 0x753386a4  libstdc++.so.6.0.28+0x000e16a4
+  [4] 0x00cd4408  Eagle_Main+0x00836408
+  [5] 0x00ccd97c  Eagle_Main+0x0082f97c
+
+BT#33 alloc#380000 caller=0x008af5dc (Eagle_Main+0x004115dc) sz=16 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008af5dc  Eagle_Main+0x004115dc
+  [3] 0x00a079c0  Eagle_Main+0x005699c0
+  [4] 0x00a0d9a4  Eagle_Main+0x0056f9a4
+  [5] 0x00a10200  Eagle_Main+0x00572200
+  [6] 0x009e428c  Eagle_Main+0x0054628c
+  [7] 0x00707008  Eagle_Main+0x00269008
+  [8] 0x00707cb4  Eagle_Main+0x00269cb4
+  [9] 0x009c1874  Eagle_Main+0x00523874
+  [10] 0x0098a248  Eagle_Main+0x004ec248
+  [11] 0x0098a340  Eagle_Main+0x004ec340
+
+BT#34 alloc#390000 caller=0x00786e88 (Eagle_Main+0x002e8e88) sz=7 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00786e88  Eagle_Main+0x002e8e88
+  [3] 0x00923360  Eagle_Main+0x00485360
+  [4] 0x00923890  Eagle_Main+0x00485890
+  [5] 0x008d03a0  Eagle_Main+0x004323a0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#35 alloc#400000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#36 alloc#410000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#37 alloc#420000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099eeba  Eagle_Main+0x00500eba
+  [6] 0x009a0204  Eagle_Main+0x00502204
+  [7] 0x0099c688  Eagle_Main+0x004fe688
+  [8] 0x0099d530  Eagle_Main+0x004ff530
+  [9] 0x0099db4c  Eagle_Main+0x004ffb4c
+  [10] 0x0099b91a  Eagle_Main+0x004fd91a
+  [11] 0x0098f3f4  Eagle_Main+0x004f13f4
+
+BT#38 alloc#430000 caller=0x0090a934 (Eagle_Main+0x0046c934) sz=8 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a934  Eagle_Main+0x0046c934
+  [3] 0x00909b14  Eagle_Main+0x0046bb14
+  [4] 0x00909f00  Eagle_Main+0x0046bf00
+  [5] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#39 alloc#440000 caller=0x0090f8cc (Eagle_Main+0x004718cc) sz=16 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090f8cc  Eagle_Main+0x004718cc
+  [3] 0x0092336c  Eagle_Main+0x0048536c
+  [4] 0x00923890  Eagle_Main+0x00485890
+  [5] 0x008d03a0  Eagle_Main+0x004323a0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#40 alloc#450000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=64 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099ef7c  Eagle_Main+0x00500f7c
+  [4] 0x0099c212  Eagle_Main+0x004fe212
+  [5] 0x0099d20a  Eagle_Main+0x004ff20a
+  [6] 0x0099b9e6  Eagle_Main+0x004fd9e6
+  [7] 0x0099b74c  Eagle_Main+0x004fd74c
+  [8] 0x0098f5b4  Eagle_Main+0x004f15b4
+  [9] 0x009a136c  Eagle_Main+0x0050336c
+  [10] 0x009a1678  Eagle_Main+0x00503678
+  [11] 0x009a172a  Eagle_Main+0x0050372a
+
+BT#41 alloc#460000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099eeba  Eagle_Main+0x00500eba
+  [6] 0x0099c33e  Eagle_Main+0x004fe33e
+  [7] 0x0099d20a  Eagle_Main+0x004ff20a
+  [8] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [9] 0x0099da5c  Eagle_Main+0x004ffa5c
+  [10] 0x0099bf1e  Eagle_Main+0x004fdf1e
+  [11] 0x0099b7f2  Eagle_Main+0x004fd7f2
+
+BT#42 alloc#470000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099ee16  Eagle_Main+0x00500e16
+  [5] 0x0099eeac  Eagle_Main+0x00500eac
+  [6] 0x0099cf1a  Eagle_Main+0x004fef1a
+  [7] 0x0099d240  Eagle_Main+0x004ff240
+  [8] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [9] 0x0099da6c  Eagle_Main+0x004ffa6c
+  [10] 0x0099bf1e  Eagle_Main+0x004fdf1e
+  [11] 0x0099b7f2  Eagle_Main+0x004fd7f2
+
+BT#43 alloc#480000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099eeba  Eagle_Main+0x00500eba
+  [6] 0x0099ce78  Eagle_Main+0x004fee78
+  [7] 0x0099d240  Eagle_Main+0x004ff240
+  [8] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [9] 0x0099da5c  Eagle_Main+0x004ffa5c
+  [10] 0x0099bf1e  Eagle_Main+0x004fdf1e
+  [11] 0x0099b7f2  Eagle_Main+0x004fd7f2
+
+BT#44 alloc#490000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099eeba  Eagle_Main+0x00500eba
+  [6] 0x0099cd16  Eagle_Main+0x004fed16
+  [7] 0x0099d4fa  Eagle_Main+0x004ff4fa
+  [8] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [9] 0x0099da6c  Eagle_Main+0x004ffa6c
+  [10] 0x0099bf1e  Eagle_Main+0x004fdf1e
+  [11] 0x0099b7f2  Eagle_Main+0x004fd7f2
+
+BT#45 alloc#500000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099e1e8  Eagle_Main+0x005001e8
+  [6] 0x0099c0b4  Eagle_Main+0x004fe0b4
+  [7] 0x0099cca0  Eagle_Main+0x004feca0
+  [8] 0x0099d4fa  Eagle_Main+0x004ff4fa
+  [9] 0x0099b9e6  Eagle_Main+0x004fd9e6
+  [10] 0x0099b74c  Eagle_Main+0x004fd74c
+  [11] 0x0098f5b4  Eagle_Main+0x004f15b4
+
+BT#46 alloc#510000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099e1e8  Eagle_Main+0x005001e8
+  [6] 0x0099c0b4  Eagle_Main+0x004fe0b4
+  [7] 0x0099c37c  Eagle_Main+0x004fe37c
+  [8] 0x0099d4d8  Eagle_Main+0x004ff4d8
+  [9] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [10] 0x0099da5c  Eagle_Main+0x004ffa5c
+  [11] 0x0099bf1e  Eagle_Main+0x004fdf1e
+
+BT#47 alloc#520000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099e1e8  Eagle_Main+0x005001e8
+  [6] 0x0099c0b4  Eagle_Main+0x004fe0b4
+  [7] 0x0099ccfa  Eagle_Main+0x004fecfa
+  [8] 0x0099d4fa  Eagle_Main+0x004ff4fa
+  [9] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [10] 0x0099da6c  Eagle_Main+0x004ffa6c
+  [11] 0x0099bf1e  Eagle_Main+0x004fdf1e
+
+BT#48 alloc#530000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099ee74  Eagle_Main+0x00500e74
+  [6] 0x0099c0f2  Eagle_Main+0x004fe0f2
+  [7] 0x0099c37c  Eagle_Main+0x004fe37c
+  [8] 0x0099d4d8  Eagle_Main+0x004ff4d8
+  [9] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [10] 0x0099da5c  Eagle_Main+0x004ffa5c
+  [11] 0x0099bf1e  Eagle_Main+0x004fdf1e
+
+BT#49 alloc#540000 caller=0x0099e66f (Eagle_Main+0x0050066f) sz=32 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x7574473e  malloc_track.so+0x0000373e
+  [2] 0x0099e66e  Eagle_Main+0x0050066e
+  [3] 0x0099e71e  Eagle_Main+0x0050071e
+  [4] 0x0099edf0  Eagle_Main+0x00500df0
+  [5] 0x0099e1e8  Eagle_Main+0x005001e8
+  [6] 0x0099c0b4  Eagle_Main+0x004fe0b4
+  [7] 0x0099cccc  Eagle_Main+0x004feccc
+  [8] 0x0099d4fa  Eagle_Main+0x004ff4fa
+  [9] 0x0099da2e  Eagle_Main+0x004ffa2e
+  [10] 0x0099da6c  Eagle_Main+0x004ffa6c
+  [11] 0x0099bf1e  Eagle_Main+0x004fdf1e
+
+BT#50 alloc#550000 caller=0x007602cc (Eagle_Main+0x002c22cc) sz=1 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x007602cc  Eagle_Main+0x002c22cc
+  [3] 0x007626d8  Eagle_Main+0x002c46d8
+  [4] 0x00763dfc  Eagle_Main+0x002c5dfc
+  [5] 0x007640dc  Eagle_Main+0x002c60dc
+  [6] 0x00764e84  Eagle_Main+0x002c6e84
+  [7] 0x0076544c  Eagle_Main+0x002c744c
+  [8] 0x00765504  Eagle_Main+0x002c7504
+  [9] 0x00765534  Eagle_Main+0x002c7534
+  [10] 0x007655f4  Eagle_Main+0x002c75f4
+  [11] 0x00765a4c  Eagle_Main+0x002c7a4c
+
+BT#51 alloc#560000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#52 alloc#570000 caller=0x00787010 (Eagle_Main+0x002e9010) sz=128 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00787010  Eagle_Main+0x002e9010
+  [3] 0x00afe8d0  Eagle_Main+0x006608d0
+  [4] 0x00910f5c  Eagle_Main+0x00472f5c
+  [5] 0x009111d4  Eagle_Main+0x004731d4
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#53 alloc#580000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#54 alloc#590000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#55 alloc#600000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=4 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#56 alloc#610000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#57 alloc#620000 caller=0x00786e88 (Eagle_Main+0x002e8e88) sz=8 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00786e88  Eagle_Main+0x002e8e88
+  [3] 0x009570e8  Eagle_Main+0x004b90e8
+  [4] 0x00957330  Eagle_Main+0x004b9330
+  [5] 0x00909d1c  Eagle_Main+0x0046bd1c
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#58 alloc#630000 caller=0x0084e814 (Eagle_Main+0x003b0814) sz=16 depth=10
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0084e814  Eagle_Main+0x003b0814
+  [3] 0x009ca364  Eagle_Main+0x0052c364
+  [4] 0x00847d00  Eagle_Main+0x003a9d00
+  [5] 0x00847df8  Eagle_Main+0x003a9df8
+  [6] 0x006e23fc  Eagle_Main+0x002443fc
+  [7] 0x0068d91c  Eagle_Main+0x001ef91c
+  [8] 0x009a7e58  Eagle_Main+0x00509e58
+  [9] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#59 alloc#640000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#60 alloc#650000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=4 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#61 alloc#660000 caller=0x00924090 (Eagle_Main+0x00486090) sz=12 depth=9
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00924090  Eagle_Main+0x00486090
+  [3] 0x0092417c  Eagle_Main+0x0048617c
+  [4] 0x0090f93c  Eagle_Main+0x0047193c
+  [5] 0x0092336c  Eagle_Main+0x0048536c
+  [6] 0x00923890  Eagle_Main+0x00485890
+  [7] 0x008d03a0  Eagle_Main+0x004323a0
+  [8] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#62 alloc#670000 caller=0x008a9250 (Eagle_Main+0x0040b250) sz=26 depth=9
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008a9250  Eagle_Main+0x0040b250
+  [3] 0x008a9308  Eagle_Main+0x0040b308
+  [4] 0x008a9bf8  Eagle_Main+0x0040bbf8
+  [5] 0x00914018  Eagle_Main+0x00476018
+  [6] 0x00914e44  Eagle_Main+0x00476e44
+  [7] 0x009151fc  Eagle_Main+0x004771fc
+  [8] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#63 alloc#680000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#64 alloc#700000 caller=0x00608ff8 (Eagle_Main+0x0016aff8) sz=24 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00608ff8  Eagle_Main+0x0016aff8
+  [3] 0x00608368  Eagle_Main+0x0016a368
+  [4] 0x00608638  Eagle_Main+0x0016a638
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#65 alloc#710000 caller=0x0090a7e4 (Eagle_Main+0x0046c7e4) sz=12 depth=8
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a7e4  Eagle_Main+0x0046c7e4
+  [3] 0x0090a9c0  Eagle_Main+0x0046c9c0
+  [4] 0x00909b14  Eagle_Main+0x0046bb14
+  [5] 0x00909f00  Eagle_Main+0x0046bf00
+  [6] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [7] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#66 alloc#730000 caller=0x007602cc (Eagle_Main+0x002c22cc) sz=1 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x007602cc  Eagle_Main+0x002c22cc
+  [3] 0x007626d8  Eagle_Main+0x002c46d8
+  [4] 0x00763dfc  Eagle_Main+0x002c5dfc
+  [5] 0x007640dc  Eagle_Main+0x002c60dc
+  [6] 0x00764e84  Eagle_Main+0x002c6e84
+  [7] 0x0076544c  Eagle_Main+0x002c744c
+  [8] 0x00765504  Eagle_Main+0x002c7504
+  [9] 0x00765534  Eagle_Main+0x002c7534
+  [10] 0x007655f4  Eagle_Main+0x002c75f4
+  [11] 0x00765a4c  Eagle_Main+0x002c7a4c
+
+BT#67 alloc#740000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#68 alloc#750000 caller=0x00787154 (Eagle_Main+0x002e9154) sz=7 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00787154  Eagle_Main+0x002e9154
+  [3] 0x00923350  Eagle_Main+0x00485350
+  [4] 0x00923890  Eagle_Main+0x00485890
+  [5] 0x008d03a0  Eagle_Main+0x004323a0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#69 alloc#760000 caller=0x008af2cc (Eagle_Main+0x004112cc) sz=16 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x008af2cc  Eagle_Main+0x004112cc
+  [3] 0x0084ebac  Eagle_Main+0x003b0bac
+  [4] 0x0086ca98  Eagle_Main+0x003cea98
+  [5] 0x006922d0  Eagle_Main+0x001f42d0
+  [6] 0x006e31d0  Eagle_Main+0x002451d0
+  [7] 0x00a690a4  Eagle_Main+0x005cb0a4
+  [8] 0x0086d3b0  Eagle_Main+0x003cf3b0
+  [9] 0x006e2484  Eagle_Main+0x00244484
+  [10] 0x0068d91c  Eagle_Main+0x001ef91c
+  [11] 0x009a7e58  Eagle_Main+0x00509e58
+
+BT#70 alloc#770000 caller=0x00cb9ea8 (Eagle_Main+0x0081bea8) sz=40 depth=5
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00cb9ea8  Eagle_Main+0x0081bea8
+  [3] 0x00cd2c8c  Eagle_Main+0x00834c8c
+  [4] 0x00cd2dbc  Eagle_Main+0x00834dbc
+
+BT#71 alloc#780000 caller=0x00786e88 (Eagle_Main+0x002e8e88) sz=120 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00786e88  Eagle_Main+0x002e8e88
+  [3] 0x00afd7c4  Eagle_Main+0x0065f7c4
+  [4] 0x00911118  Eagle_Main+0x00473118
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#72 alloc#790000 caller=0x0090a934 (Eagle_Main+0x0046c934) sz=8 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a934  Eagle_Main+0x0046c934
+  [3] 0x00909b14  Eagle_Main+0x0046bb14
+  [4] 0x00909f00  Eagle_Main+0x0046bf00
+  [5] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#73 alloc#800000 caller=0x00786e88 (Eagle_Main+0x002e8e88) sz=118 depth=9
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00786e88  Eagle_Main+0x002e8e88
+  [3] 0x00786f24  Eagle_Main+0x002e8f24
+  [4] 0x00786f58  Eagle_Main+0x002e8f58
+  [5] 0x00910bb0  Eagle_Main+0x00472bb0
+  [6] 0x00910f68  Eagle_Main+0x00472f68
+  [7] 0x009111d4  Eagle_Main+0x004731d4
+  [8] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#74 alloc#810000 caller=0x0090a934 (Eagle_Main+0x0046c934) sz=8 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a934  Eagle_Main+0x0046c934
+  [3] 0x00909b14  Eagle_Main+0x0046bb14
+  [4] 0x00909f00  Eagle_Main+0x0046bf00
+  [5] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#75 alloc#830000 caller=0x00787154 (Eagle_Main+0x002e9154) sz=7 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00787154  Eagle_Main+0x002e9154
+  [3] 0x00923350  Eagle_Main+0x00485350
+  [4] 0x00923890  Eagle_Main+0x00485890
+  [5] 0x008d03a0  Eagle_Main+0x004323a0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#76 alloc#840000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#77 alloc#850000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=8 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#78 alloc#860000 caller=0x007602cc (Eagle_Main+0x002c22cc) sz=1 depth=12
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x007602cc  Eagle_Main+0x002c22cc
+  [3] 0x007626d8  Eagle_Main+0x002c46d8
+  [4] 0x00763dfc  Eagle_Main+0x002c5dfc
+  [5] 0x007640dc  Eagle_Main+0x002c60dc
+  [6] 0x00764e84  Eagle_Main+0x002c6e84
+  [7] 0x0076544c  Eagle_Main+0x002c744c
+  [8] 0x00765504  Eagle_Main+0x002c7504
+  [9] 0x00765534  Eagle_Main+0x002c7534
+  [10] 0x007655f4  Eagle_Main+0x002c75f4
+  [11] 0x00765a4c  Eagle_Main+0x002c7a4c
+
+BT#79 alloc#870000 caller=0x00786fd4 (Eagle_Main+0x002e8fd4) sz=32 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00786fd4  Eagle_Main+0x002e8fd4
+  [3] 0x00afe898  Eagle_Main+0x00660898
+  [4] 0x00910f5c  Eagle_Main+0x00472f5c
+  [5] 0x009111d4  Eagle_Main+0x004731d4
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#80 alloc#880000 caller=0x0090a934 (Eagle_Main+0x0046c934) sz=8 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a934  Eagle_Main+0x0046c934
+  [3] 0x00909b14  Eagle_Main+0x0046bb14
+  [4] 0x00909f00  Eagle_Main+0x0046bf00
+  [5] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#81 alloc#890000 caller=0x0090ac44 (Eagle_Main+0x0046cc44) sz=4 depth=6
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090ac44  Eagle_Main+0x0046cc44
+  [3] 0x00909d50  Eagle_Main+0x0046bd50
+  [4] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [5] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#82 alloc#900000 caller=0x0090a934 (Eagle_Main+0x0046c934) sz=8 depth=7
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x0090a934  Eagle_Main+0x0046c934
+  [3] 0x00909b14  Eagle_Main+0x0046bb14
+  [4] 0x00909f00  Eagle_Main+0x0046bf00
+  [5] 0x008fc8c0  Eagle_Main+0x0045e8c0
+  [6] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+BT#83 alloc#910000 caller=0x00924090 (Eagle_Main+0x00486090) sz=12 depth=9
+  [0] 0x7574439c  malloc_track.so+0x0000339c
+  [1] 0x757449c2  malloc_track.so+0x000039c2
+  [2] 0x00924090  Eagle_Main+0x00486090
+  [3] 0x0092417c  Eagle_Main+0x0048617c
+  [4] 0x0090f93c  Eagle_Main+0x0047193c
+  [5] 0x0092336c  Eagle_Main+0x0048536c
+  [6] 0x00923890  Eagle_Main+0x00485890
+  [7] 0x008d03a0  Eagle_Main+0x004323a0
+  [8] 0x00c71c8c  Eagle_Main+0x007d3c8c
+
+</pre>
+<pre class="raw-pre" id="raw-3" style="display:none">0049e000-00e25000 r-xp 00000000 fe:02 14         /honeywell/app/Eagle_Main
+00e34000-00ee1000 r--p 00986000 fe:02 14         /honeywell/app/Eagle_Main
+00ee1000-00ee9000 rw-p 00a33000 fe:02 14         /honeywell/app/Eagle_Main
+00ee9000-011db000 rw-p 00000000 00:00 0 
+0231b000-02651000 rw-p 00000000 00:00 0          [heap]
+72fe8000-72fe9000 ---p 00000000 00:00 0 
+72fe9000-73069000 rw-p 00000000 00:00 0 
+73069000-7306a000 ---p 00000000 00:00 0 
+7306a000-730ea000 rw-p 00000000 00:00 0 
+730ea000-730eb000 ---p 00000000 00:00 0 
+730eb000-7316b000 rw-p 00000000 00:00 0 
+7316b000-7316c000 ---p 00000000 00:00 0 
+7316c000-731ec000 rw-p 00000000 00:00 0 
+731ec000-731ed000 ---p 00000000 00:00 0 
+731ed000-7326d000 rw-p 00000000 00:00 0 
+7326d000-7326e000 ---p 00000000 00:00 0 
+7326e000-732ee000 rw-p 00000000 00:00 0 
+732ee000-732ef000 ---p 00000000 00:00 0 
+732ef000-7336f000 rw-p 00000000 00:00 0 
+7336f000-73370000 ---p 00000000 00:00 0 
+73370000-733f0000 rw-p 00000000 00:00 0 
+733f0000-733f1000 ---p 00000000 00:00 0 
+733f1000-73471000 rw-p 00000000 00:00 0 
+73471000-73472000 ---p 00000000 00:00 0 
+73472000-734f2000 rw-p 00000000 00:00 0 
+734f2000-734f3000 ---p 00000000 00:00 0 
+734f3000-73573000 rw-p 00000000 00:00 0 
+73573000-73574000 ---p 00000000 00:00 0 
+73574000-735f4000 rw-p 00000000 00:00 0 
+735f4000-735f5000 ---p 00000000 00:00 0 
+735f5000-73675000 rw-p 00000000 00:00 0 
+73675000-73676000 ---p 00000000 00:00 0 
+73676000-736f6000 rw-p 00000000 00:00 0 
+736f6000-736f7000 ---p 00000000 00:00 0 
+736f7000-73777000 rw-p 00000000 00:00 0 
+73777000-73778000 ---p 00000000 00:00 0 
+73778000-73f78000 rw-p 00000000 00:00 0 
+73f78000-73f79000 ---p 00000000 00:00 0 
+73f79000-74779000 rw-p 00000000 00:00 0 
+74779000-7477a000 ---p 00000000 00:00 0 
+7477a000-747fa000 rw-p 00000000 00:00 0 
+747fa000-747fb000 ---p 00000000 00:00 0 
+747fb000-7487b000 rw-p 00000000 00:00 0 
+7487b000-7487c000 ---p 00000000 00:00 0 
+7487c000-748fc000 rw-p 00000000 00:00 0 
+748fc000-748fd000 ---p 00000000 00:00 0 
+748fd000-7497d000 rw-p 00000000 00:00 0 
+7497d000-7497e000 ---p 00000000 00:00 0 
+7497e000-749fe000 rw-p 00000000 00:00 0 
+749fe000-749ff000 ---p 00000000 00:00 0 
+749ff000-74a7f000 rw-p 00000000 00:00 0 
+74a7f000-74a80000 ---p 00000000 00:00 0 
+74a80000-74b00000 rw-p 00000000 00:00 0 
+74b00000-74b21000 rw-p 00000000 00:00 0 
+74b21000-74c00000 ---p 00000000 00:00 0 
+74c7f000-74c80000 ---p 00000000 00:00 0 
+74c80000-74d00000 rw-p 00000000 00:00 0 
+74d00000-74d21000 rw-p 00000000 00:00 0 
+74d21000-74e00000 ---p 00000000 00:00 0 
+74e23000-74e24000 ---p 00000000 00:00 0 
+74e24000-74e2c000 rw-p 00000000 00:00 0 
+74e2c000-74e2d000 ---p 00000000 00:00 0 
+74e2d000-74ead000 rw-p 00000000 00:00 0 
+74ead000-74eae000 ---p 00000000 00:00 0 
+74eae000-74f2e000 rw-p 00000000 00:00 0 
+74f2e000-74f3d000 r-xp 00000000 fe:00 5749       /usr/lib/ossl-modules/legacy.so
+74f3d000-74f4c000 ---p 0000f000 fe:00 5749       /usr/lib/ossl-modules/legacy.so
+74f4c000-74f4f000 r--p 0000e000 fe:00 5749       /usr/lib/ossl-modules/legacy.so
+74f4f000-74f50000 rw-p 00011000 fe:00 5749       /usr/lib/ossl-modules/legacy.so
+74f50000-7501b000 r-xp 00000000 fe:00 5750       /usr/lib/ossl-modules/fips.so
+7501b000-7502a000 ---p 000cb000 fe:00 5750       /usr/lib/ossl-modules/fips.so
+7502a000-75035000 r--p 000ca000 fe:00 5750       /usr/lib/ossl-modules/fips.so
+75035000-75036000 rw-p 000d5000 fe:00 5750       /usr/lib/ossl-modules/fips.so
+75036000-75041000 r-xp 00000000 fe:00 5698       /usr/lib/engines-3/pkcs11.so
+75041000-75051000 ---p 0000b000 fe:00 5698       /usr/lib/engines-3/pkcs11.so
+75051000-75052000 r--p 0000b000 fe:00 5698       /usr/lib/engines-3/pkcs11.so
+75052000-75053000 rw-p 0000c000 fe:00 5698       /usr/lib/engines-3/pkcs11.so
+75053000-75054000 ---p 00000000 00:00 0 
+75054000-750d4000 rw-p 00000000 00:00 0 
+750d4000-751b2000 r-xp 00000000 fe:00 6908       /lib/libc-2.31.so
+751b2000-751c2000 ---p 000de000 fe:00 6908       /lib/libc-2.31.so
+751c2000-751c3000 r--p 000de000 fe:00 6908       /lib/libc-2.31.so
+751c3000-751c5000 rw-p 000df000 fe:00 6908       /lib/libc-2.31.so
+751c5000-751c7000 rw-p 00000000 00:00 0 
+751c7000-751df000 r-xp 00000000 fe:00 6902       /lib/libgcc_s.so.1
+751df000-751ee000 ---p 00018000 fe:00 6902       /lib/libgcc_s.so.1
+751ee000-751ef000 r--p 00017000 fe:00 6902       /lib/libgcc_s.so.1
+751ef000-751f0000 rw-p 00018000 fe:00 6902       /lib/libgcc_s.so.1
+751f0000-75246000 r-xp 00000000 fe:00 6893       /lib/libm-2.31.so
+75246000-75255000 ---p 00056000 fe:00 6893       /lib/libm-2.31.so
+75255000-75256000 r--p 00055000 fe:00 6893       /lib/libm-2.31.so
+75256000-75257000 rw-p 00056000 fe:00 6893       /lib/libm-2.31.so
+75257000-7537f000 r-xp 00000000 fe:00 5703       /usr/lib/libstdc++.so.6.0.28
+7537f000-7538e000 ---p 00128000 fe:00 5703       /usr/lib/libstdc++.so.6.0.28
+7538e000-75395000 r--p 00127000 fe:00 5703       /usr/lib/libstdc++.so.6.0.28
+75395000-75396000 rw-p 0012e000 fe:00 5703       /usr/lib/libstdc++.so.6.0.28
+75396000-75397000 rw-p 00000000 00:00 0 
+75397000-7539c000 r-xp 00000000 fe:00 7181       /lib/librt-2.31.so
+7539c000-753ab000 ---p 00005000 fe:00 7181       /lib/librt-2.31.so
+753ab000-753ac000 r--p 00004000 fe:00 7181       /lib/librt-2.31.so
+753ac000-753ad000 rw-p 00005000 fe:00 7181       /lib/librt-2.31.so
+753ad000-755f6000 r-xp 00000000 fe:00 5716       /usr/lib/libcrypto.so.3
+755f6000-75605000 ---p 00249000 fe:00 5716       /usr/lib/libcrypto.so.3
+75605000-75634000 r--p 00248000 fe:00 5716       /usr/lib/libcrypto.so.3
+75634000-75636000 rw-p 00277000 fe:00 5716       /usr/lib/libcrypto.so.3
+75636000-75638000 rw-p 00000000 00:00 0 
+75638000-756bc000 r-xp 00000000 fe:00 5581       /usr/lib/libssl.so.3
+756bc000-756cc000 ---p 00084000 fe:00 5581       /usr/lib/libssl.so.3
+756cc000-756d2000 r--p 00084000 fe:00 5581       /usr/lib/libssl.so.3
+756d2000-756d5000 rw-p 0008a000 fe:00 5581       /usr/lib/libssl.so.3
+756d5000-756d7000 r-xp 00000000 fe:00 6903       /lib/libdl-2.31.so
+756d7000-756e6000 ---p 00002000 fe:00 6903       /lib/libdl-2.31.so
+756e6000-756e7000 r--p 00001000 fe:00 6903       /lib/libdl-2.31.so
+756e7000-756e8000 rw-p 00002000 fe:00 6903       /lib/libdl-2.31.so
+756e8000-756fa000 r-xp 00000000 fe:00 7236       /lib/libpthread-2.31.so
+756fa000-75709000 ---p 00012000 fe:00 7236       /lib/libpthread-2.31.so
+75709000-7570a000 r--p 00011000 fe:00 7236       /lib/libpthread-2.31.so
+7570a000-7570b000 rw-p 00012000 fe:00 7236       /lib/libpthread-2.31.so
+7570b000-7570d000 rw-p 00000000 00:00 0 
+7570d000-75719000 r-xp 00000000 fe:00 5583       /usr/lib/libminizip.so
+75719000-75720000 ---p 0000c000 fe:00 5583       /usr/lib/libminizip.so
+75720000-75721000 rw-p 0000b000 fe:00 5583       /usr/lib/libminizip.so
+75721000-75730000 r-xp 00000000 fe:00 7183       /lib/libz.so.1.2.11
+75730000-7573f000 ---p 0000f000 fe:00 7183       /lib/libz.so.1.2.11
+7573f000-75740000 r--p 0000e000 fe:00 7183       /lib/libz.so.1.2.11
+75740000-75741000 rw-p 0000f000 fe:00 7183       /lib/libz.so.1.2.11
+75741000-75747000 r-xp 00000000 fe:02 256        /honeywell/app/malloc_track.so
+75747000-75756000 ---p 00006000 fe:02 256        /honeywell/app/malloc_track.so
+75756000-75757000 r--p 00005000 fe:02 256        /honeywell/app/malloc_track.so
+75757000-75758000 rw-p 00006000 fe:02 256        /honeywell/app/malloc_track.so
+75758000-76f64000 rw-p 00000000 00:00 0 
+76f64000-76f7d000 r-xp 00000000 fe:00 7233       /lib/ld-2.31.so
+76f7d000-76f7e000 ---p 00000000 00:00 0 
+76f7e000-76f88000 rw-p 00000000 00:00 0 
+76f8b000-76f8d000 rw-p 00000000 00:00 0 
+76f8d000-76f8e000 r--p 00019000 fe:00 7233       /lib/ld-2.31.so
+76f8e000-76f8f000 rw-p 0001a000 fe:00 7233       /lib/ld-2.31.so
+7e8ba000-7e8ec000 rw-p 00000000 00:00 0          [stack]
+7e91b000-7e91c000 r-xp 00000000 00:00 0          [sigpage]
+7e91c000-7e91d000 r--p 00000000 00:00 0          [vvar]
+7e91d000-7e91e000 r-xp 00000000 00:00 0          [vdso]
+ffff0000-ffff1000 r-xp 00000000 00:00 0          [vectors]
+</pre>
+<pre class="raw-pre" id="raw-4" style="display:none">================================================================
+  malloc_track v11 -- FINAL SUMMARY
+================================================================
+  Run duration:       0m 0s
+  Total snapshots:    0
+  Total malloc calls: 470
+  Total frees tracked:36
+  BT samples taken:   0
+  PtrMap occupancy:   434/2097152  (0%)
+  PtrMap evictions:   0
+================================================================
+
+  VERDICT: LEAKS DETECTED -- 1 caller(s) hold 17 KB at exit.
+
+  TOP LEAKERS AT EXIT (sorted by live bytes, descending):
+  Caller         Live_Count  Live_Bytes  Total_Allocs  Total_Frees  Evictions
+  ============  ==========  ==========  ============  ===========  =========
+  0x004b918b  374        18136        399          25         0
+  0x755c8473  1        1024        1          0         0
+  0x7559c00f  1        1024        3          2         0
+  0x75601831  19        722        19          0         0
+  0x76f18759  1        643        1          0         0
+  0x75601e25  10        154        10          0         0
+
+  To resolve addresses to source code:
+    ./resolve_leaks.sh Eagle_Main_unstripped
+  Or manually:
+    arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x&lt;addr&gt;
+    (For PIE: subtract base address from malloc_track_maps.txt first)
+
+================================================================
+  Output files produced during this run:
+    /tmp/malloc_track_log.txt      -- Snapshot history (all)
+    /tmp/malloc_track_dump.txt     -- Latest snapshot
+    /tmp/malloc_track_btrace.txt   -- Sampled backtraces
+    /tmp/malloc_track_maps.txt     -- Process memory map
+    /tmp/malloc_track_summary.txt  -- This file (final verdict)
+================================================================
+</pre>
+</div>
+<script>
+function showTab(n){
+  document.querySelectorAll('.panel').forEach((p,i)=>{p.classList.toggle('active',i===n);});
+  document.querySelectorAll('.nav-btn').forEach((b,i)=>{b.classList.toggle('active',i===n);});
+}
+function showRawTab(n){
+  document.querySelectorAll('.raw-pre').forEach((p,i)=>{p.style.display=i===n?'block':'none';});
+  document.querySelectorAll('.raw-tab').forEach((b,i)=>{b.classList.toggle('active',i===n);});
+}
+function filterCallers(){
+  var q=document.getElementById('caller-search').value.toLowerCase();
+  document.querySelectorAll('.caller-row').forEach(r=>{
+    r.style.display=r.getAttribute('data-search').includes(q)?'':'none';
+  });
+}
+</script>
+</body></html>
