@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>malloc_track — Data Flow Simulation</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg-primary: #0a0e17;
+  --bg-secondary: #111827;
+  --bg-card: #1a2235;
+  --bg-card-hover: #1f2b42;
+  --bg-highlight: #233050;
+  --border: #2a3650;
+  --border-active: #4f7cff;
+  --text-primary: #e2e8f0;
+  --text-secondary: #8896b3;
+  --text-muted: #5a6a8a;
+  --accent-blue: #4f7cff;
+  --accent-cyan: #22d3ee;
+  --accent-green: #34d399;
+  --accent-red: #f87171;
+  --accent-orange: #fb923c;
+  --accent-purple: #a78bfa;
+  --accent-yellow: #fbbf24;
+  --glow-blue: rgba(79, 124, 255, 0.15);
+  --glow-green: rgba(52, 211, 153, 0.15);
+  --glow-red: rgba(248, 113, 113, 0.15);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: 'Inter', sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ─── Header ─── */
+.header {
+  background: linear-gradient(135deg, var(--bg-secondary) 0%, var(--bg-card) 100%);
+  border-bottom: 1px solid var(--border);
+  padding: 18px 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  backdrop-filter: blur(12px);
+}
+
+.header-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.header-title h1 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+
+.header-title h1 span { color: var(--accent-cyan); }
+
+.header-badge {
+  background: var(--accent-blue);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* ─── Controls ─── */
+.controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.btn {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 8px 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn:hover { background: var(--bg-card-hover); border-color: var(--accent-blue); }
+.btn:active { transform: scale(0.97); }
+
+.btn-primary {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #fff;
+}
+
+.btn-primary:hover { background: #3d6de8; box-shadow: 0 0 20px var(--glow-blue); }
+
+.btn-danger {
+  border-color: var(--accent-red);
+  color: var(--accent-red);
+}
+
+.btn-danger:hover { background: rgba(248,113,113,0.1); }
+
+.speed-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.speed-control select {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.78rem;
+  padding: 5px 8px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* ─── Main Layout ─── */
+.main-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr 320px;
+  grid-template-rows: auto auto;
+  gap: 16px;
+  padding: 20px;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+/* ─── Panel ─── */
+.panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 0.3s ease;
+}
+
+.panel.active { border-color: var(--accent-blue); box-shadow: 0 0 24px var(--glow-blue); }
+.panel.active-green { border-color: var(--accent-green); box-shadow: 0 0 24px var(--glow-green); }
+.panel.active-red { border-color: var(--accent-red); box-shadow: 0 0 24px var(--glow-red); }
+
+.panel-header {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-header h3 {
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-secondary);
+}
+
+.panel-header .file-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--accent-cyan);
+  background: rgba(34, 211, 238, 0.08);
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.panel-body { padding: 14px 16px; }
+
+/* ─── Call Stack ─── */
+#call-stack-panel { grid-column: 1; grid-row: 1 / 3; }
+
+.stack-frame {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  padding: 8px 12px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  border-left: 3px solid transparent;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  transition: all 0.3s ease;
+  opacity: 0;
+  transform: translateX(-10px);
+}
+
+.stack-frame.visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.stack-frame.current {
+  border-left-color: var(--accent-blue);
+  background: var(--bg-highlight);
+  color: var(--text-primary);
+  box-shadow: 0 0 16px var(--glow-blue);
+}
+
+.stack-frame.completed {
+  border-left-color: var(--accent-green);
+  opacity: 0.6;
+}
+
+.stack-frame .frame-file { color: var(--accent-cyan); font-size: 0.65rem; }
+.stack-frame .frame-fn { font-weight: 600; color: var(--accent-yellow); }
+.stack-frame .frame-line { color: var(--text-muted); font-size: 0.65rem; margin-top: 2px; }
+
+/* ─── Center Area ─── */
+#data-flow-panel { grid-column: 2; grid-row: 1; }
+#pointer-map-panel { grid-column: 2; grid-row: 2; }
+
+/* ─── Right Side ─── */
+#caller-table-panel { grid-column: 3; grid-row: 1; }
+#log-panel { grid-column: 3; grid-row: 2; }
+
+/* ─── Data Flow Visualization ─── */
+.flow-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  flex-wrap: wrap;
+}
+
+.flow-node {
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  text-align: center;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  min-width: 100px;
+  transition: all 0.4s ease;
+  position: relative;
+}
+
+.flow-node.active {
+  border-color: var(--accent-blue);
+  background: var(--bg-highlight);
+  box-shadow: 0 0 20px var(--glow-blue);
+}
+
+.flow-node .node-label {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.flow-node .node-value {
+  font-weight: 600;
+  color: var(--accent-cyan);
+}
+
+.flow-arrow {
+  color: var(--text-muted);
+  font-size: 1.2rem;
+  transition: color 0.3s;
+}
+
+.flow-arrow.active { color: var(--accent-blue); }
+
+/* ─── Code Display ─── */
+.code-display {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  line-height: 1.7;
+  background: var(--bg-secondary);
+  border-radius: 8px;
+  padding: 14px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+
+.code-display .code-line {
+  padding: 2px 6px;
+  border-radius: 3px;
+  transition: all 0.3s;
+  white-space: pre;
+}
+
+.code-display .code-line.highlight {
+  background: rgba(79, 124, 255, 0.15);
+  border-left: 2px solid var(--accent-blue);
+}
+
+.code-display .code-comment { color: var(--text-muted); }
+.code-display .code-keyword { color: var(--accent-purple); }
+.code-display .code-fn { color: var(--accent-yellow); }
+.code-display .code-var { color: var(--accent-cyan); }
+.code-display .code-num { color: var(--accent-orange); }
+
+/* ─── Pointer Map Visual ─── */
+.pmap-grid {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 3px;
+  margin-top: 8px;
+}
+
+.pmap-slot {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--bg-secondary);
+  border: 1px solid transparent;
+  transition: all 0.3s ease;
+  position: relative;
+  cursor: default;
+}
+
+.pmap-slot.occupied {
+  background: rgba(79, 124, 255, 0.25);
+  border-color: var(--accent-blue);
+}
+
+.pmap-slot.just-inserted {
+  background: rgba(52, 211, 153, 0.4);
+  border-color: var(--accent-green);
+  box-shadow: 0 0 8px var(--glow-green);
+  animation: slotPulse 0.6s ease;
+}
+
+.pmap-slot.just-removed {
+  background: rgba(248, 113, 113, 0.4);
+  border-color: var(--accent-red);
+  box-shadow: 0 0 8px var(--glow-red);
+  animation: slotPulse 0.6s ease;
+}
+
+@keyframes slotPulse {
+  0% { transform: scale(1.4); }
+  100% { transform: scale(1); }
+}
+
+.pmap-stats {
+  display: flex;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 0.75rem;
+}
+
+.pmap-stat {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pmap-stat .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.pmap-stat .dot.empty { background: var(--bg-secondary); border: 1px solid var(--border); }
+.pmap-stat .dot.occupied { background: rgba(79, 124, 255, 0.5); }
+.pmap-stat .dot.inserted { background: var(--accent-green); }
+.pmap-stat .dot.removed { background: var(--accent-red); }
+
+/* ─── Caller Table ─── */
+.caller-table {
+  width: 100%;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  border-collapse: collapse;
+}
+
+.caller-table th {
+  text-align: left;
+  padding: 6px 8px;
+  color: var(--text-muted);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.caller-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(42, 54, 80, 0.4);
+  transition: all 0.3s;
+}
+
+.caller-table tr.updated td {
+  background: rgba(79, 124, 255, 0.08);
+}
+
+.caller-table tr.leak td { color: var(--accent-red); }
+.caller-table .positive { color: var(--accent-red); }
+.caller-table .negative { color: var(--accent-green); }
+.caller-table .neutral { color: var(--text-muted); }
+
+/* ─── Log Panel ─── */
+.log-entries {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  max-height: 260px;
+  overflow-y: auto;
+  line-height: 1.6;
+}
+
+.log-entry {
+  padding: 3px 8px;
+  border-radius: 4px;
+  margin-bottom: 2px;
+  animation: logFadeIn 0.3s ease;
+}
+
+@keyframes logFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.log-entry.malloc { border-left: 2px solid var(--accent-green); }
+.log-entry.free { border-left: 2px solid var(--accent-red); }
+.log-entry.snapshot { border-left: 2px solid var(--accent-yellow); background: rgba(251, 191, 36, 0.05); }
+.log-entry.info { border-left: 2px solid var(--accent-blue); }
+
+.log-entry .log-time { color: var(--text-muted); }
+.log-entry .log-type { font-weight: 600; }
+
+/* ─── Stats Bar ─── */
+.stats-bar {
+  display: flex;
+  gap: 20px;
+  padding: 10px 20px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.stat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-label { color: var(--text-muted); }
+
+.stat-value {
+  color: var(--accent-cyan);
+  font-weight: 600;
+  min-width: 50px;
+}
+
+/* ─── Explanation ─── */
+.explanation-box {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-top: 10px;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  min-height: 60px;
+  transition: all 0.3s;
+}
+
+.explanation-box strong { color: var(--text-primary); }
+.explanation-box code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  background: var(--bg-highlight);
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--accent-cyan);
+}
+
+/* ─── Scenario Tabs ─── */
+.scenario-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.scenario-tab {
+  padding: 6px 14px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: 'Inter', sans-serif;
+}
+
+.scenario-tab.active {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #fff;
+}
+
+.scenario-tab:hover:not(.active) { border-color: var(--accent-blue); color: var(--text-primary); }
+
+/* ─── Scrollbar ─── */
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+/* ─── Responsive ─── */
+@media (max-width: 1200px) {
+  .main-grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto;
+  }
+  #call-stack-panel { grid-column: 1; grid-row: 1; }
+  #data-flow-panel { grid-column: 2; grid-row: 1; }
+  #pointer-map-panel { grid-column: 1; grid-row: 2; }
+  #caller-table-panel { grid-column: 2; grid-row: 2; }
+  #log-panel { grid-column: 1 / 3; grid-row: 3; }
+}
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <div class="header-title">
+    <h1><span>malloc_track</span> — Data Flow Simulation</h1>
+    <span class="header-badge">v11 Interactive</span>
+  </div>
+  <div class="controls">
+    <div class="scenario-tabs" id="scenarioTabs">
+      <button class="scenario-tab active" data-scenario="malloc-free">malloc → free</button>
+      <button class="scenario-tab" data-scenario="leak">Memory Leak</button>
+      <button class="scenario-tab" data-scenario="bootstrap">Bootstrap</button>
+      <button class="scenario-tab" data-scenario="full-run">Full Run (10 allocs)</button>
+    </div>
+    <div class="speed-control">
+      <label>Speed:</label>
+      <select id="speedSelect">
+        <option value="1500">Slow</option>
+        <option value="800" selected>Normal</option>
+        <option value="350">Fast</option>
+        <option value="100">Instant</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" id="btnPlay" onclick="playScenario()">▶ Play</button>
+    <button class="btn" id="btnStep" onclick="stepScenario()">⏭ Step</button>
+    <button class="btn btn-danger" id="btnReset" onclick="resetSim()">↺ Reset</button>
+  </div>
+</div>
+
+<!-- Stats Bar -->
+<div class="stats-bar">
+  <div class="stat-item"><span class="stat-label">g_cnt:</span><span class="stat-value" id="stat-gcnt">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_free_cnt:</span><span class="stat-value" id="stat-gfree">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_bytes:</span><span class="stat-value" id="stat-gbytes">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_pmap_used:</span><span class="stat-value" id="stat-pmapused">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_dump_cnt:</span><span class="stat-value" id="stat-dumpcnt">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_snap_num:</span><span class="stat-value" id="stat-snapnum">0</span></div>
+  <div class="stat-item"><span class="stat-label">g_in:</span><span class="stat-value" id="stat-gin">0</span></div>
+</div>
+
+<!-- Main Grid -->
+<div class="main-grid">
+
+  <!-- Call Stack -->
+  <div class="panel" id="call-stack-panel">
+    <div class="panel-header">
+      <h3>📚 Call Stack</h3>
+      <span class="file-tag">runtime flow</span>
+    </div>
+    <div class="panel-body" id="callStack">
+      <div style="color: var(--text-muted); font-size: 0.78rem; text-align: center; padding: 40px 10px;">
+        Press <strong>▶ Play</strong> or <strong>⏭ Step</strong> to begin
+      </div>
+    </div>
+  </div>
+
+  <!-- Data Flow -->
+  <div class="panel" id="data-flow-panel">
+    <div class="panel-header">
+      <h3>🔄 Data Flow</h3>
+      <span class="file-tag">cross-file calls</span>
+    </div>
+    <div class="panel-body">
+      <div class="flow-container" id="flowNodes">
+        <div class="flow-node" id="flow-app"><div class="node-label">Application</div><div class="node-value">YourApp_Main</div></div>
+        <div class="flow-arrow" id="arrow-1">→</div>
+        <div class="flow-node" id="flow-interceptor"><div class="node-label">malloc_track.c</div><div class="node-value">interceptor</div></div>
+        <div class="flow-arrow" id="arrow-2">→</div>
+        <div class="flow-node" id="flow-runtime"><div class="node-label">runtime.c</div><div class="node-value">resolve/boot</div></div>
+        <div class="flow-arrow" id="arrow-3">→</div>
+        <div class="flow-node" id="flow-libc"><div class="node-label">libc.so</div><div class="node-value">real_malloc</div></div>
+        <div class="flow-arrow" id="arrow-4">→</div>
+        <div class="flow-node" id="flow-tracking"><div class="node-label">tracking.c</div><div class="node-value">record_alloc</div></div>
+      </div>
+      <div class="code-display" id="codeDisplay">
+        <div class="code-line"><span class="code-comment">// Select a scenario and press Play to see the code flow</span></div>
+      </div>
+      <div class="explanation-box" id="explanation">
+        <strong>Welcome!</strong> This simulation visualizes how <code>malloc_track</code> intercepts memory allocations at runtime. Choose a scenario above and press <strong>▶ Play</strong> to watch the data flow step-by-step, or <strong>⏭ Step</strong> to advance one frame at a time.
+      </div>
+    </div>
+  </div>
+
+  <!-- Pointer Map -->
+  <div class="panel" id="pointer-map-panel">
+    <div class="panel-header">
+      <h3>🗺️ Pointer Map (g_pmap)</h3>
+      <span class="file-tag">tracking.c</span>
+    </div>
+    <div class="panel-body">
+      <div class="pmap-grid" id="pmapGrid"></div>
+      <div class="pmap-stats">
+        <div class="pmap-stat"><div class="dot empty"></div><span>Empty</span></div>
+        <div class="pmap-stat"><div class="dot occupied"></div><span>Occupied</span></div>
+        <div class="pmap-stat"><div class="dot inserted"></div><span>Just Added</span></div>
+        <div class="pmap-stat"><div class="dot removed"></div><span>Just Freed</span></div>
+      </div>
+      <div id="pmapTooltip" style="font-family:'JetBrains Mono',monospace; font-size:0.7rem; color:var(--text-secondary); margin-top:8px; min-height:16px;"></div>
+    </div>
+  </div>
+
+  <!-- Caller Table -->
+  <div class="panel" id="caller-table-panel">
+    <div class="panel-header">
+      <h3>📊 Caller Table (g_tab)</h3>
+      <span class="file-tag">tracking.c</span>
+    </div>
+    <div class="panel-body">
+      <table class="caller-table">
+        <thead>
+          <tr><th>Caller</th><th>Allocs</th><th>Frees</th><th>Live</th><th>Bytes</th><th>Status</th></tr>
+        </thead>
+        <tbody id="callerTableBody">
+          <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">No callers tracked yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Event Log -->
+  <div class="panel" id="log-panel">
+    <div class="panel-header">
+      <h3>📝 Event Log</h3>
+      <span class="file-tag">live output</span>
+    </div>
+    <div class="panel-body">
+      <div class="log-entries" id="logEntries">
+        <div class="log-entry info"><span class="log-time">[00:00]</span> <span class="log-type">INIT</span> — Simulation ready. Waiting for input...</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   SIMULATOR STATE
+   ═══════════════════════════════════════════════════════════════ */
+const state = {
+  g_cnt: 0,
+  g_free_cnt: 0,
+  g_bytes: 0,
+  g_pmap_used: 0,
+  g_dump_cnt: 0,
+  g_snap_num: 0,
+  g_in: 0,
+  callers: {},       // caller_addr -> {allocs, frees, live_count, live_bytes, prev_live_bytes}
+  pmap: new Array(64).fill(null),  // 64 visual slots (scaled down from 2M)
+  nextPtr: 0x1000,
+  playing: false,
+  stepIndex: 0,
+  currentSteps: [],
+  speed: 800,
+  logTime: 0,
+};
+
+const CALLERS = {
+  '0x00ac9503': 'createBuffer',
+  '0x008a9250': 'parseJSON',
+  '0x00b05b53': 'handleConn',
+  '0x00687b7c': 'initModule',
+};
+
+const CALLER_ADDRS = Object.keys(CALLERS);
+
+/* ═══════════════════════════════════════════════════════════════
+   POINTER MAP INIT
+   ═══════════════════════════════════════════════════════════════ */
+function initPmapGrid() {
+  const grid = document.getElementById('pmapGrid');
+  grid.innerHTML = '';
+  for (let i = 0; i < 64; i++) {
+    const slot = document.createElement('div');
+    slot.className = 'pmap-slot';
+    slot.id = `pmap-${i}`;
+    slot.title = `Slot ${i}: empty`;
+    slot.addEventListener('mouseenter', () => {
+      const data = state.pmap[i];
+      document.getElementById('pmapTooltip').textContent = data
+        ? `Slot ${i}: ptr=${data.ptr} caller=${data.caller} size=${data.size}B`
+        : `Slot ${i}: empty`;
+    });
+    grid.appendChild(slot);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   HELPER: HASH (simplified for 64 slots)
+   ═══════════════════════════════════════════════════════════════ */
+function ptrHash(ptr) {
+  let p = ptr >>> 3;
+  p ^= (p >>> 4);
+  p = Math.imul(p, 0x45d9f3b) >>> 0;
+  p ^= (p >>> 4);
+  return p & 63;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PMAP OPERATIONS
+   ═══════════════════════════════════════════════════════════════ */
+function pmapInsert(ptr, caller, size) {
+  const idx = ptrHash(ptr);
+  for (let p = 0; p < 4; p++) {
+    const slot = (idx + p) & 63;
+    if (!state.pmap[slot] || state.pmap[slot].ptr === ptr) {
+      if (!state.pmap[slot]) state.g_pmap_used++;
+      state.pmap[slot] = { ptr: `0x${ptr.toString(16)}`, caller, size };
+      highlightSlot(slot, 'just-inserted');
+      return slot;
+    }
+  }
+  // evict primary
+  state.pmap[idx] = { ptr: `0x${ptr.toString(16)}`, caller, size };
+  highlightSlot(idx, 'just-inserted');
+  return idx;
+}
+
+function pmapRemove(ptrHex) {
+  for (let i = 0; i < 64; i++) {
+    if (state.pmap[i] && state.pmap[i].ptr === ptrHex) {
+      const entry = state.pmap[i];
+      state.pmap[i] = null;
+      state.g_pmap_used--;
+      highlightSlot(i, 'just-removed');
+      return entry;
+    }
+  }
+  return null;
+}
+
+function highlightSlot(idx, cls) {
+  const el = document.getElementById(`pmap-${idx}`);
+  if (!el) return;
+  el.className = `pmap-slot ${cls}`;
+  setTimeout(() => {
+    el.className = state.pmap[idx] ? 'pmap-slot occupied' : 'pmap-slot';
+  }, state.speed * 1.5);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   UI UPDATE FUNCTIONS
+   ═══════════════════════════════════════════════════════════════ */
+function updateStats() {
+  document.getElementById('stat-gcnt').textContent = state.g_cnt;
+  document.getElementById('stat-gfree').textContent = state.g_free_cnt;
+  document.getElementById('stat-gbytes').textContent = state.g_bytes;
+  document.getElementById('stat-pmapused').textContent = state.g_pmap_used;
+  document.getElementById('stat-dumpcnt').textContent = state.g_dump_cnt;
+  document.getElementById('stat-snapnum').textContent = state.g_snap_num;
+  document.getElementById('stat-gin').textContent = state.g_in;
+}
+
+function updateCallerTable() {
+  const tbody = document.getElementById('callerTableBody');
+  const entries = Object.entries(state.callers);
+  if (entries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">No callers tracked yet</td></tr>';
+    return;
+  }
+  entries.sort((a, b) => b[1].live_bytes - a[1].live_bytes);
+  tbody.innerHTML = entries.map(([addr, c]) => {
+    const delta = c.live_bytes - (c.prev_live_bytes || 0);
+    const deltaClass = delta > 0 ? 'positive' : delta < 0 ? 'negative' : 'neutral';
+    const status = c.live_count > 0 && c.frees === 0 ? '⚠️ LEAK' : c.live_count > 0 ? '~ live ~' : '✓ ok';
+    const leakClass = c.live_count > 0 && c.frees === 0 ? 'leak' : '';
+    return `<tr class="${leakClass} updated">
+      <td title="${CALLERS[addr] || 'unknown'}">${addr.slice(0, 10)}</td>
+      <td>${c.allocs}</td>
+      <td>${c.frees}</td>
+      <td>${c.live_count}</td>
+      <td>${c.live_bytes}B</td>
+      <td>${status}</td>
+    </tr>`;
+  }).join('');
+  setTimeout(() => {
+    tbody.querySelectorAll('tr.updated').forEach(r => r.classList.remove('updated'));
+  }, state.speed);
+}
+
+function updatePmapVisuals() {
+  for (let i = 0; i < 64; i++) {
+    const el = document.getElementById(`pmap-${i}`);
+    if (!el) continue;
+    if (state.pmap[i]) {
+      if (!el.classList.contains('just-inserted') && !el.classList.contains('just-removed')) {
+        el.className = 'pmap-slot occupied';
+      }
+    } else {
+      if (!el.classList.contains('just-removed')) {
+        el.className = 'pmap-slot';
+      }
+    }
+  }
+}
+
+function setCallStack(frames) {
+  const container = document.getElementById('callStack');
+  container.innerHTML = frames.map((f, i) => `
+    <div class="stack-frame visible ${f.state || ''}" style="animation-delay:${i * 60}ms">
+      <div class="frame-file">${f.file}</div>
+      <div class="frame-fn">${f.fn}</div>
+      <div class="frame-line">${f.detail || ''}</div>
+    </div>
+  `).join('');
+}
+
+function setFlowActive(...nodeIds) {
+  document.querySelectorAll('.flow-node').forEach(n => n.classList.remove('active'));
+  document.querySelectorAll('.flow-arrow').forEach(a => a.classList.remove('active'));
+  nodeIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('active');
+  });
+}
+
+function setCode(lines) {
+  document.getElementById('codeDisplay').innerHTML = lines.map(l =>
+    `<div class="code-line${l.hl ? ' highlight' : ''}">${l.text}</div>`
+  ).join('');
+}
+
+function setExplanation(html) {
+  document.getElementById('explanation').innerHTML = html;
+}
+
+function setPanelActive(id, color = '') {
+  document.querySelectorAll('.panel').forEach(p => {
+    p.classList.remove('active', 'active-green', 'active-red');
+  });
+  const panel = document.getElementById(id);
+  if (panel) panel.classList.add(color ? `active-${color}` : 'active');
+}
+
+function addLog(type, msg) {
+  state.logTime++;
+  const container = document.getElementById('logEntries');
+  const min = String(Math.floor(state.logTime / 60)).padStart(2, '0');
+  const sec = String(state.logTime % 60).padStart(2, '0');
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${type}`;
+  entry.innerHTML = `<span class="log-time">[${min}:${sec}]</span> <span class="log-type">${type.toUpperCase()}</span> — ${msg}`;
+  container.appendChild(entry);
+  container.scrollTop = container.scrollHeight;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   STEP DEFINITIONS: each step = { fn: async () => {...} }
+   ═══════════════════════════════════════════════════════════════ */
+function genMallocSteps(callerAddr, size, doFree = true) {
+  const callerName = CALLERS[callerAddr] || 'unknown';
+  const ptr = state.nextPtr;
+  const ptrHex = `0x${ptr.toString(16)}`;
+  state.nextPtr += ((size + 15) & ~15);  // aligned bump
+  const steps = [];
+
+  // 1. App calls malloc
+  steps.push(() => {
+    setPanelActive('data-flow-panel');
+    setFlowActive('flow-app', 'arrow-1');
+    setCallStack([
+      { file: 'malloc_track.c:147', fn: 'malloc(size)', state: 'current', detail: `size = ${size}` },
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed', detail: `caller = ${callerAddr}` },
+    ]);
+    setCode([
+      { text: `<span class="code-keyword">void</span> *<span class="code-fn">malloc</span>(size_t size) {`, hl: true },
+      { text: `    <span class="code-fn">resolve</span>();                    <span class="code-comment">// find real_malloc</span>` },
+      { text: `    p = <span class="code-fn">real_malloc</span>(size);        <span class="code-comment">// actual alloc</span>` },
+      { text: `    <span class="code-fn">track_allocation_if_needed</span>(...);` },
+      { text: `    <span class="code-keyword">return</span> p;` },
+      { text: `}` },
+    ]);
+    setExplanation(`<strong>Step 1:</strong> <code>${callerName}()</code> at <code>${callerAddr}</code> calls <code>malloc(${size})</code>. Because <code>malloc_track.so</code> is loaded via <code>LD_PRELOAD</code>, our interceptor runs instead of libc's.`);
+    addLog('malloc', `${callerName}() calls malloc(${size})`);
+  });
+
+  // 2. resolve()
+  steps.push(() => {
+    setFlowActive('flow-interceptor', 'arrow-2', 'flow-runtime');
+    setCallStack([
+      { file: 'malloc_track_runtime.c:109', fn: 'resolve()', state: 'current', detail: 'real_malloc already found → fast return' },
+      { file: 'malloc_track.c:147', fn: 'malloc(size)', state: 'completed', detail: `size = ${size}` },
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed', detail: `caller = ${callerAddr}` },
+    ]);
+    setCode([
+      { text: `<span class="code-keyword">void</span> <span class="code-fn">resolve</span>(<span class="code-keyword">void</span>) {` },
+      { text: `    <span class="code-keyword">if</span> (<span class="code-var">real_malloc</span>) <span class="code-keyword">return</span>;  <span class="code-comment">// ✓ fast path</span>`, hl: true },
+      { text: `    <span class="code-var">real_malloc</span> = <span class="code-fn">dlsym</span>(RTLD_NEXT, "malloc");` },
+      { text: `    ...` },
+      { text: `}` },
+    ]);
+    setExplanation(`<strong>Step 2:</strong> <code>resolve()</code> in <code>malloc_track_runtime.c</code> checks if <code>real_malloc</code> is already populated. After the first call, this is a single pointer check — instant fast path.`);
+  });
+
+  // 3. real_malloc
+  steps.push(() => {
+    setFlowActive('flow-runtime', 'arrow-3', 'flow-libc');
+    setCallStack([
+      { file: 'libc.so.6', fn: 'real_malloc(size)', state: 'current', detail: `returns ${ptrHex}` },
+      { file: 'malloc_track.c:154', fn: 'p = real_malloc(size)', state: 'completed' },
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed' },
+    ]);
+    setCode([
+      { text: `<span class="code-keyword">void</span> *<span class="code-fn">malloc</span>(size_t size) {` },
+      { text: `    <span class="code-fn">resolve</span>();` },
+      { text: `    p = <span class="code-fn">real_malloc</span>(size);   <span class="code-comment">// → ${ptrHex}</span>`, hl: true },
+      { text: `    <span class="code-fn">track_allocation_if_needed</span>(...);` },
+      { text: `    <span class="code-keyword">return</span> p;` },
+      { text: `}` },
+    ]);
+    setExplanation(`<strong>Step 3:</strong> <code>real_malloc(${size})</code> calls libc's actual allocator. It returns pointer <code>${ptrHex}</code>. This is the real memory allocation — our tracking is just bookkeeping around it.`);
+  });
+
+  // 4. track_allocation_if_needed → set g_in=1
+  steps.push(() => {
+    state.g_in = 1;
+    updateStats();
+    setFlowActive('flow-interceptor');
+    setCallStack([
+      { file: 'malloc_track.c:54', fn: 'track_allocation_if_needed()', state: 'current', detail: `g_in = 1 (guard ON)` },
+      { file: 'malloc_track.c:155', fn: 'malloc()', state: 'completed' },
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed' },
+    ]);
+    setCode([
+      { text: `<span class="code-keyword">static void</span> <span class="code-fn">track_allocation_if_needed</span>(...) {` },
+      { text: `    <span class="code-keyword">if</span> (!ptr || <span class="code-var">g_in</span>) <span class="code-keyword">return</span>;` },
+      { text: `    <span class="code-var">g_in</span> = <span class="code-num">1</span>;               <span class="code-comment">// ⚡ re-entrancy guard ON</span>`, hl: true },
+      { text: `    <span class="code-fn">record_alloc</span>(caller, ptr, size);` },
+      { text: `    <span class="code-var">g_in</span> = <span class="code-num">0</span>;` },
+      { text: `}` },
+    ]);
+    setExplanation(`<strong>Step 4:</strong> Before tracking, we set <code>g_in = 1</code>. This prevents infinite recursion: if our tracking code internally triggers another <code>malloc()</code>, that nested call sees <code>g_in == 1</code> and skips tracking.`);
+  });
+
+  // 5. record_alloc → pmap_insert + caller stats
+  steps.push(() => {
+    state.g_cnt++;
+    state.g_bytes += size;
+    state.g_dump_cnt++;
+    const slot = pmapInsert(ptr, callerAddr, size);
+    if (!state.callers[callerAddr]) {
+      state.callers[callerAddr] = { allocs: 0, frees: 0, live_count: 0, live_bytes: 0, prev_live_bytes: 0 };
+    }
+    state.callers[callerAddr].allocs++;
+    state.callers[callerAddr].live_count++;
+    state.callers[callerAddr].live_bytes += size;
+    updateStats();
+    updateCallerTable();
+    setPanelActive('pointer-map-panel', 'green');
+    setFlowActive('flow-tracking');
+    setCallStack([
+      { file: 'malloc_track_tracking.c:357', fn: 'record_alloc()', state: 'current', detail: `pmap_insert slot ${slot}` },
+      { file: 'malloc_track.c:54', fn: 'track_allocation_if_needed()', state: 'completed' },
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed' },
+    ]);
+    setCode([
+      { text: `<span class="code-keyword">void</span> <span class="code-fn">record_alloc</span>(...) {` },
+      { text: `    <span class="code-fn">pthread_mutex_lock</span>(&<span class="code-var">g_mtx</span>);` },
+      { text: `    <span class="code-var">g_cnt</span>++; <span class="code-var">g_bytes</span> += sz;`, hl: true },
+      { text: `    <span class="code-fn">pmap_insert</span>(ptr, caller, sz);  <span class="code-comment">// → slot ${slot}</span>`, hl: true },
+      { text: `    <span class="code-var">g_tab</span>[idx].<span class="code-var">alloc_count</span>++;`, hl: true },
+      { text: `    <span class="code-var">g_tab</span>[idx].<span class="code-var">live_count</span>++;  <span class="code-var">live_bytes</span> += sz;`, hl: true },
+      { text: `    <span class="code-fn">pthread_mutex_unlock</span>(&<span class="code-var">g_mtx</span>);` },
+      { text: `}` },
+    ]);
+    setExplanation(`<strong>Step 5:</strong> Inside <code>record_alloc()</code> in <code>tracking.c</code>: mutex locked, global counters incremented, pointer <code>${ptrHex}</code> inserted into hash map slot <strong>${slot}</strong>, caller <code>${callerAddr}</code> (${callerName}) stats updated. Live count is now <strong>${state.callers[callerAddr].live_count}</strong>.`);
+    addLog('info', `pmap_insert: ${ptrHex} → slot ${slot} (caller: ${callerName}, ${size}B)`);
+  });
+
+  // 6. g_in = 0, return
+  steps.push(() => {
+    state.g_in = 0;
+    updateStats();
+    setPanelActive('data-flow-panel');
+    setFlowActive('flow-interceptor', 'flow-app');
+    setCallStack([
+      { file: 'YourApp_Main', fn: `${callerName}()`, state: 'current', detail: `got ptr = ${ptrHex}` },
+    ]);
+    setCode([
+      { text: `    <span class="code-var">g_in</span> = <span class="code-num">0</span>;              <span class="code-comment">// guard OFF</span>`, hl: true },
+      { text: `    <span class="code-keyword">return</span> p;                <span class="code-comment">// → ${ptrHex}</span>`, hl: true },
+    ]);
+    setExplanation(`<strong>Step 6:</strong> Guard cleared (<code>g_in = 0</code>), pointer <code>${ptrHex}</code> returned to <code>${callerName}()</code>. The application code has no idea tracking happened — it just got its memory pointer as usual. <strong>Total overhead: ~microseconds.</strong>`);
+    addLog('malloc', `malloc(${size}) → ${ptrHex} returned to ${callerName}()`);
+  });
+
+  // FREE STEPS
+  if (doFree) {
+    // 7. App calls free
+    steps.push(() => {
+      setPanelActive('data-flow-panel');
+      setFlowActive('flow-app', 'arrow-1', 'flow-interceptor');
+      setCallStack([
+        { file: 'malloc_track.c:159', fn: 'free(ptr)', state: 'current', detail: `ptr = ${ptrHex}` },
+        { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed' },
+      ]);
+      setCode([
+        { text: `<span class="code-keyword">void</span> <span class="code-fn">free</span>(<span class="code-keyword">void</span> *ptr) {`, hl: true },
+        { text: `    <span class="code-keyword">if</span> (!ptr) <span class="code-keyword">return</span>;            <span class="code-comment">// NULL check</span>` },
+        { text: `    <span class="code-keyword">if</span> (<span class="code-fn">is_boot_ptr</span>(ptr)) <span class="code-keyword">return</span>;  <span class="code-comment">// bootstrap check</span>` },
+        { text: `    <span class="code-fn">track_free_if_needed</span>(ptr);` },
+        { text: `    <span class="code-fn">real_free</span>(ptr);` },
+        { text: `}` },
+      ]);
+      setExplanation(`<strong>Step 7:</strong> <code>${callerName}()</code> calls <code>free(${ptrHex})</code>. Our interceptor checks: not NULL ✓, not a bootstrap pointer ✓. Proceeds to track the free.`);
+      addLog('free', `${callerName}() calls free(${ptrHex})`);
+    });
+
+    // 8. record_free → pmap_remove
+    steps.push(() => {
+      state.g_in = 1;
+      state.g_free_cnt++;
+      const entry = pmapRemove(ptrHex);
+      if (entry && state.callers[callerAddr]) {
+        state.callers[callerAddr].frees++;
+        state.callers[callerAddr].live_count = Math.max(0, state.callers[callerAddr].live_count - 1);
+        state.callers[callerAddr].live_bytes = Math.max(0, state.callers[callerAddr].live_bytes - size);
+      }
+      updateStats();
+      updateCallerTable();
+      setPanelActive('pointer-map-panel', 'red');
+      setFlowActive('flow-tracking');
+      setCallStack([
+        { file: 'malloc_track_tracking.c:708', fn: 'record_free()', state: 'current', detail: `pmap_remove → found ${callerAddr}` },
+        { file: 'malloc_track.c:69', fn: 'track_free_if_needed()', state: 'completed' },
+        { file: 'YourApp_Main', fn: `${callerName}()`, state: 'completed' },
+      ]);
+      setCode([
+        { text: `<span class="code-keyword">void</span> <span class="code-fn">record_free</span>(...) {` },
+        { text: `    <span class="code-fn">pthread_mutex_lock</span>(&<span class="code-var">g_mtx</span>);` },
+        { text: `    <span class="code-keyword">if</span> (<span class="code-fn">pmap_remove</span>(ptr, &caller, &sz)) {`, hl: true },
+        { text: `        <span class="code-var">g_tab</span>[idx].<span class="code-var">free_count</span>++;`, hl: true },
+        { text: `        <span class="code-var">g_tab</span>[idx].<span class="code-var">live_count</span>--;  <span class="code-var">live_bytes</span> -= sz;`, hl: true },
+        { text: `    }` },
+        { text: `    <span class="code-fn">pthread_mutex_unlock</span>(&<span class="code-var">g_mtx</span>);` },
+        { text: `}` },
+      ]);
+      setExplanation(`<strong>Step 8:</strong> <code>record_free()</code> looks up <code>${ptrHex}</code> in the pointer map, finds the original caller <code>${callerAddr}</code> (${callerName}) and size <code>${size}</code>. Credits the free back — live count drops to <strong>${state.callers[callerAddr].live_count}</strong>.`);
+      addLog('free', `pmap_remove: ${ptrHex} → credited to ${callerName}, live=${state.callers[callerAddr].live_count}`);
+    });
+
+    // 9. real_free + done
+    steps.push(() => {
+      state.g_in = 0;
+      updateStats();
+      setFlowActive('flow-libc');
+      setPanelActive('data-flow-panel');
+      setCallStack([
+        { file: 'libc.so.6', fn: 'real_free(ptr)', state: 'current', detail: `${ptrHex} returned to OS` },
+      ]);
+      setCode([
+        { text: `    <span class="code-fn">real_free</span>(ptr);   <span class="code-comment">// actual deallocation</span>`, hl: true },
+      ]);
+      setExplanation(`<strong>Step 9:</strong> <code>real_free(${ptrHex})</code> releases the memory back to the OS. Note that we called <code>record_free()</code> <strong>before</strong> <code>real_free()</code> — the pointer could be reused by another thread after the real free.`);
+      addLog('free', `real_free(${ptrHex}) — memory returned to OS`);
+    });
+  }
+
+  return { steps, ptr, ptrHex };
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   SCENARIO DEFINITIONS
+   ═══════════════════════════════════════════════════════════════ */
+function getScenarioSteps(scenario) {
+  resetState();
+  switch (scenario) {
+    case 'malloc-free':
+      return genMallocSteps(CALLER_ADDRS[0], 64, true).steps;
+
+    case 'leak': {
+      const s1 = genMallocSteps(CALLER_ADDRS[0], 128, false);  // alloc, NO free
+      const s2 = genMallocSteps(CALLER_ADDRS[0], 256, false);  // alloc, NO free
+      const leakStep = () => {
+        setPanelActive('caller-table-panel', 'red');
+        setFlowActive();
+        setCallStack([
+          { file: 'VERDICT', fn: '⚠️ MEMORY LEAK', state: 'current', detail: `2 allocations from ${CALLERS[CALLER_ADDRS[0]]}() never freed!` },
+        ]);
+        setCode([
+          { text: `<span class="code-comment">// ${CALLERS[CALLER_ADDRS[0]]}() allocated 128B + 256B = 384B</span>` },
+          { text: `<span class="code-comment">// Neither was ever freed!</span>` },
+          { text: `<span class="code-comment">// live_count = 2, live_bytes = 384</span>`, hl: true },
+          { text: `<span class="code-comment">// Delta is POSITIVE across snapshots → *** LEAK ***</span>`, hl: true },
+        ]);
+        setExplanation(`<strong>⚠️ LEAK DETECTED:</strong> Caller <code>${CALLER_ADDRS[0]}</code> (<code>${CALLERS[CALLER_ADDRS[0]]}</code>) made <strong>2 allocations totaling 384 bytes</strong> and never freed them. In the caller table, <code>live_count = 2</code> and <code>Free% = 0%</code>. If this persists across 3+ snapshots, it would be flagged as <code>*** LEAK ***</code>.`);
+        addLog('snapshot', '⚠️ VERDICT: LEAKS DETECTED — 1 caller holds 384B at exit');
+      };
+      return [...s1.steps, ...s2.steps, leakStep];
+    }
+
+    case 'bootstrap': {
+      return [
+        () => {
+          setPanelActive('data-flow-panel');
+          setFlowActive('flow-interceptor');
+          setCallStack([
+            { file: 'malloc_track.c:147', fn: 'malloc(size)', state: 'current', detail: 'FIRST CALL — real_malloc is NULL!' },
+            { file: 'dynamic linker', fn: 'dlsym() internal', state: 'completed' },
+          ]);
+          setCode([
+            { text: `<span class="code-keyword">void</span> *<span class="code-fn">malloc</span>(size_t size) {` },
+            { text: `    <span class="code-fn">resolve</span>();`, hl: true },
+            { text: `    <span class="code-keyword">if</span> (!<span class="code-var">real_malloc</span>) <span class="code-keyword">return</span> <span class="code-fn">boot_alloc</span>(size);` },
+            { text: `    ...` },
+            { text: `}` },
+          ]);
+          setExplanation(`<strong>Bootstrap Problem:</strong> On the very first <code>malloc()</code> call, <code>real_malloc</code> is <code>NULL</code>. We need to call <code>dlsym()</code> to find libc's malloc — but <code>dlsym()</code> itself internally calls <code>calloc()</code>! This creates a chicken-and-egg problem.`);
+          addLog('info', 'FIRST malloc() call — real_malloc is NULL');
+        },
+        () => {
+          setFlowActive('flow-runtime');
+          setCallStack([
+            { file: 'malloc_track_runtime.c:109', fn: 'resolve()', state: 'current', detail: 'g_resolving = 1, calling dlsym()...' },
+            { file: 'malloc_track.c:150', fn: 'malloc()', state: 'completed' },
+          ]);
+          setCode([
+            { text: `<span class="code-keyword">void</span> <span class="code-fn">resolve</span>(<span class="code-keyword">void</span>) {` },
+            { text: `    <span class="code-keyword">if</span> (<span class="code-var">real_malloc</span>) <span class="code-keyword">return</span>;   <span class="code-comment">// NULL — can't return</span>` },
+            { text: `    <span class="code-keyword">if</span> (<span class="code-var">g_resolving</span>) <span class="code-keyword">return</span>;  <span class="code-comment">// recursion guard</span>` },
+            { text: `    <span class="code-var">g_resolving</span> = <span class="code-num">1</span>;`, hl: true },
+            { text: `    <span class="code-var">real_malloc</span> = <span class="code-fn">dlsym</span>(RTLD_NEXT, "malloc");`, hl: true },
+            { text: `    <span class="code-comment">// ⚡ dlsym() internally calls calloc()!</span>`, hl: true },
+          ]);
+          setExplanation(`<strong>resolve():</strong> Sets <code>g_resolving = 1</code> to prevent recursion, then calls <code>dlsym(RTLD_NEXT, "malloc")</code>. But <code>dlsym()</code> needs memory internally and calls our <code>calloc()</code>...`);
+          addLog('info', 'resolve() → dlsym(RTLD_NEXT, "malloc") — dlsym needs memory!');
+        },
+        () => {
+          setCallStack([
+            { file: 'malloc_track.c:168', fn: 'calloc(n, sz)', state: 'current', detail: 'Called by dlsym()! real_calloc is NULL!' },
+            { file: 'glibc/dlfcn', fn: 'dlsym() internal', state: 'completed' },
+            { file: 'malloc_track_runtime.c:114', fn: 'resolve()', state: 'completed' },
+          ]);
+          setCode([
+            { text: `<span class="code-keyword">void</span> *<span class="code-fn">calloc</span>(size_t n, size_t sz) {` },
+            { text: `    <span class="code-keyword">if</span> (!<span class="code-var">real_calloc</span>) {`, hl: true },
+            { text: `        <span class="code-fn">resolve</span>();  <span class="code-comment">// g_resolving=1 → instant return</span>` },
+            { text: `        <span class="code-keyword">if</span> (!<span class="code-var">real_calloc</span>) {` },
+            { text: `            p = <span class="code-fn">boot_alloc</span>(total);  <span class="code-comment">// ← BOOTSTRAP!</span>`, hl: true },
+            { text: `            <span class="code-fn">memset</span>(p, <span class="code-num">0</span>, total);` },
+            { text: `            <span class="code-keyword">return</span> p;` },
+            { text: `        }` },
+          ]);
+          setExplanation(`<strong>The Bootstrap!</strong> <code>dlsym()</code> calls our <code>calloc()</code>. <code>real_calloc</code> is still NULL. <code>resolve()</code> is called again but <code>g_resolving = 1</code>, so it returns immediately (preventing infinite recursion). Since <code>real_calloc</code> is still NULL, we fall through to <code>boot_alloc()</code>.`);
+          addLog('info', 'dlsym→calloc() — real_calloc NULL, using boot_alloc()');
+        },
+        () => {
+          setFlowActive('flow-runtime');
+          setCallStack([
+            { file: 'malloc_track_runtime.c:98', fn: 'boot_alloc(total)', state: 'current', detail: 'Bump-allocating from static g_boot[8192]' },
+            { file: 'malloc_track.c:176', fn: 'calloc()', state: 'completed' },
+            { file: 'glibc/dlfcn', fn: 'dlsym()', state: 'completed' },
+          ]);
+          setCode([
+            { text: `<span class="code-keyword">void</span> *<span class="code-fn">boot_alloc</span>(size_t total) {` },
+            { text: `    total = (total + <span class="code-num">7</span>) & ~<span class="code-num">7</span>;  <span class="code-comment">// 8-byte align</span>`, hl: true },
+            { text: `    <span class="code-keyword">if</span> (off + total <= <span class="code-num">8192</span>) {` },
+            { text: `        <span class="code-var">g_boot_off</span> += total;`, hl: true },
+            { text: `        <span class="code-keyword">return</span> <span class="code-var">g_boot</span> + off;  <span class="code-comment">// static buffer!</span>`, hl: true },
+            { text: `    }` },
+            { text: `}` },
+          ]);
+          setExplanation(`<strong>boot_alloc():</strong> A simple bump allocator over a static 8 KB buffer (<code>g_boot[8192]</code>). No syscalls, no libc. Just advance an offset and return a pointer. This is how we survive the chicken-and-egg problem: <code>dlsym()</code> gets its memory from our static buffer.`);
+          addLog('info', 'boot_alloc() → allocated from static g_boot buffer');
+        },
+        () => {
+          setFlowActive('flow-runtime', 'flow-libc');
+          setCallStack([
+            { file: 'malloc_track_runtime.c:118', fn: 'resolve() complete!', state: 'current', detail: 'real_malloc, real_free, real_calloc, real_realloc → all resolved ✓' },
+          ]);
+          setCode([
+            { text: `    <span class="code-var">real_malloc</span>  = <span class="code-fn">dlsym</span>(RTLD_NEXT, "malloc");   <span class="code-comment">// ✓</span>`, hl: true },
+            { text: `    <span class="code-var">real_free</span>    = <span class="code-fn">dlsym</span>(RTLD_NEXT, "free");     <span class="code-comment">// ✓</span>`, hl: true },
+            { text: `    <span class="code-var">real_calloc</span>  = <span class="code-fn">dlsym</span>(RTLD_NEXT, "calloc");   <span class="code-comment">// ✓</span>`, hl: true },
+            { text: `    <span class="code-var">real_realloc</span> = <span class="code-fn">dlsym</span>(RTLD_NEXT, "realloc"); <span class="code-comment">// ✓</span>`, hl: true },
+            { text: `    <span class="code-var">g_resolving</span> = <span class="code-num">0</span>;` },
+            { text: `<span class="code-comment">// All future malloc/free calls use the real libc functions!</span>` },
+          ]);
+          setExplanation(`<strong>Bootstrap complete!</strong> All four function pointers are now resolved. Every future <code>malloc()</code> call takes the fast path: <code>resolve()</code> sees <code>real_malloc != NULL</code> and returns immediately. The 8 KB bootstrap buffer is never freed (libc didn't allocate it), and <code>is_boot_ptr()</code> ensures we never pass it to <code>real_free()</code>.`);
+          addLog('info', '✓ Bootstrap complete — all real_* pointers resolved');
+        },
+      ];
+    }
+
+    case 'full-run': {
+      const allSteps = [];
+      const callerPairs = [
+        [CALLER_ADDRS[0], 64, true],
+        [CALLER_ADDRS[1], 128, true],
+        [CALLER_ADDRS[0], 32, true],
+        [CALLER_ADDRS[2], 256, false],  // LEAK
+        [CALLER_ADDRS[1], 96, true],
+        [CALLER_ADDRS[0], 48, false],   // LEAK
+        [CALLER_ADDRS[3], 512, true],
+        [CALLER_ADDRS[1], 80, true],
+        [CALLER_ADDRS[2], 64, true],
+        [CALLER_ADDRS[0], 16, true],
+      ];
+      for (const [caller, size, doFree] of callerPairs) {
+        allSteps.push(...genMallocSteps(caller, size, doFree).steps);
+      }
+      // Final summary step
+      allSteps.push(() => {
+        setPanelActive('caller-table-panel');
+        setFlowActive();
+        const leakers = Object.entries(state.callers).filter(([, c]) => c.live_count > 0);
+        const totalLeak = leakers.reduce((s, [, c]) => s + c.live_bytes, 0);
+        setCallStack([
+          { file: 'malloc_track_tracking.c:731', fn: 'malloc_track_write_final_summary()', state: 'current',
+            detail: leakers.length > 0 ? `LEAKS: ${leakers.length} caller(s), ${totalLeak}B` : 'CLEAN' },
+        ]);
+        setExplanation(leakers.length > 0
+          ? `<strong>VERDICT: LEAKS DETECTED</strong> — ${leakers.length} caller(s) hold <strong>${totalLeak} bytes</strong> at exit. Check the caller table for callers with <code>live_count > 0</code> and <code>Free% < 100%</code>.`
+          : `<strong>VERDICT: CLEAN</strong> — No significant leaks detected. All memory accounted for.`
+        );
+        addLog('snapshot', `VERDICT: ${leakers.length > 0 ? `LEAKS — ${leakers.length} caller(s), ${totalLeak}B` : 'CLEAN'}`);
+      });
+      return allSteps;
+    }
+
+    default:
+      return genMallocSteps(CALLER_ADDRS[0], 64, true).steps;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PLAYBACK CONTROLS
+   ═══════════════════════════════════════════════════════════════ */
+function resetState() {
+  state.g_cnt = 0;
+  state.g_free_cnt = 0;
+  state.g_bytes = 0;
+  state.g_pmap_used = 0;
+  state.g_dump_cnt = 0;
+  state.g_snap_num = 0;
+  state.g_in = 0;
+  state.callers = {};
+  state.pmap = new Array(64).fill(null);
+  state.nextPtr = 0x1000;
+  state.stepIndex = 0;
+  state.logTime = 0;
+  updateStats();
+  updateCallerTable();
+  updatePmapVisuals();
+}
+
+function resetSim() {
+  state.playing = false;
+  resetState();
+  initPmapGrid();
+  document.getElementById('logEntries').innerHTML =
+    '<div class="log-entry info"><span class="log-time">[00:00]</span> <span class="log-type">RESET</span> — Simulation reset. Ready.</div>';
+  document.getElementById('callStack').innerHTML =
+    '<div style="color:var(--text-muted);font-size:0.78rem;text-align:center;padding:40px 10px;">Press <strong>▶ Play</strong> or <strong>⏭ Step</strong> to begin</div>';
+  setCode([{ text: '<span class="code-comment">// Select a scenario and press Play</span>' }]);
+  setExplanation('Simulation reset. Choose a scenario and press <strong>▶ Play</strong> to watch the data flow.');
+  setFlowActive();
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active', 'active-green', 'active-red'));
+  document.getElementById('btnPlay').textContent = '▶ Play';
+}
+
+let activeScenario = 'malloc-free';
+
+function loadScenario(name) {
+  activeScenario = name;
+  state.currentSteps = getScenarioSteps(name);
+  state.stepIndex = 0;
+}
+
+async function playScenario() {
+  if (state.playing) {
+    state.playing = false;
+    document.getElementById('btnPlay').textContent = '▶ Play';
+    return;
+  }
+  if (state.stepIndex >= state.currentSteps.length) {
+    loadScenario(activeScenario);
+    resetSim();
+    state.currentSteps = getScenarioSteps(activeScenario);
+  }
+  state.playing = true;
+  document.getElementById('btnPlay').textContent = '⏸ Pause';
+  state.speed = parseInt(document.getElementById('speedSelect').value);
+
+  while (state.playing && state.stepIndex < state.currentSteps.length) {
+    state.currentSteps[state.stepIndex]();
+    state.stepIndex++;
+    await new Promise(r => setTimeout(r, state.speed));
+  }
+
+  state.playing = false;
+  document.getElementById('btnPlay').textContent = '▶ Play';
+  if (state.stepIndex >= state.currentSteps.length) {
+    addLog('info', '✓ Scenario complete.');
+  }
+}
+
+function stepScenario() {
+  if (state.currentSteps.length === 0 || state.stepIndex >= state.currentSteps.length) {
+    loadScenario(activeScenario);
+    initPmapGrid();
+    document.getElementById('logEntries').innerHTML =
+      '<div class="log-entry info"><span class="log-time">[00:00]</span> <span class="log-type">STEP</span> — Starting scenario: ' + activeScenario + '</div>';
+  }
+  state.speed = parseInt(document.getElementById('speedSelect').value);
+  if (state.stepIndex < state.currentSteps.length) {
+    state.currentSteps[state.stepIndex]();
+    state.stepIndex++;
+  }
+  if (state.stepIndex >= state.currentSteps.length) {
+    addLog('info', '✓ Scenario complete.');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   EVENT LISTENERS
+   ═══════════════════════════════════════════════════════════════ */
+document.querySelectorAll('.scenario-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.scenario-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    activeScenario = tab.dataset.scenario;
+    resetSim();
+    loadScenario(activeScenario);
+  });
+});
+
+document.getElementById('speedSelect').addEventListener('change', (e) => {
+  state.speed = parseInt(e.target.value);
+});
+
+// Initialize
+initPmapGrid();
+loadScenario('malloc-free');
+</script>
+</body>
+</html>
