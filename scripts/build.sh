@@ -10,8 +10,10 @@
 #   ./build.sh
 #
 # Project layout:
-#   ../src/malloc_track.c   (source)
-#   ../bin/malloc_track.so  (output)
+#   ../src/malloc_track.c            (entrypoints + lifecycle)
+#   ../src/malloc_track_runtime.c    (bootstrap + maps)
+#   ../src/malloc_track_tracking.c   (tracking + reports)
+#   ../bin/malloc_track.so           (output)
 
 # Resolve project root (parent of scripts/)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -88,7 +90,10 @@ echo "Using sysroot: $SYSROOT"
 $CC --sysroot="$SYSROOT" \
     -mthumb -march=armv7-a -mfloat-abi=hard -mfpu=neon \
     -shared -fPIC -O2 -fno-omit-frame-pointer -funwind-tables -Wall \
-    -o "$BIN_DIR/malloc_track.so" "$SRC_DIR/malloc_track.c" \
+    -o "$BIN_DIR/malloc_track.so" \
+    "$SRC_DIR/malloc_track.c" \
+    "$SRC_DIR/malloc_track_runtime.c" \
+    "$SRC_DIR/malloc_track_tracking.c" \
     -ldl -lpthread
 
 echo ""

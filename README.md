@@ -240,7 +240,10 @@ Environment="MALLOC_TRACK_BT_DEPTH=16"
 Tools/malloc_track/
 ├── README.md                    # This file
 ├── src/                         # Source code
-│   └── malloc_track.c           #   The LD_PRELOAD interceptor (~2100 lines)
+│   ├── malloc_track.c           #   Entry points, globals, constructor/destructor
+│   ├── malloc_track_runtime.c   #   Bootstrap allocator, dlsym, maps parsing
+│   ├── malloc_track_tracking.c  #   Pointer map, backtraces, snapshots, summary
+│   └── malloc_track_internal.h  #   Shared config, structs, internal prototypes
 ├── scripts/                     # Build, deploy, and resolve scripts
 │   ├── build.sh                 #   Cross-compile for ARM
 │   ├── deploy_and_run.sh        #   One-command workflow automation
@@ -283,6 +286,8 @@ Tools/malloc_track/
 5. **No stdio**: All output uses raw `write()` syscalls to avoid re-entering `malloc` through `printf/fprintf`.
 
 6. **No C++ linkage**: Compiled as pure C to avoid our own `operator new` being intercepted.
+
+7. **Small-module split**: The source is split by responsibility rather than by tiny helpers, so newcomers can follow the runtime path without jumping across too many files.
 
 ---
 
