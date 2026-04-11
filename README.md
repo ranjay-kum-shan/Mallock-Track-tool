@@ -1,8 +1,8 @@
-# malloc_track — Memory Leak Detector for Eagle Panels
+# malloc_track — Memory Leak Detector for YourApp Panels
 
-**Version 11** — LD_PRELOAD-based runtime memory leak detector for ARM Eagle_Main.
+**Version 11** — LD_PRELOAD-based runtime memory leak detector for ARM YourApp_Main.
 
-Intercepts `malloc`, `free`, `calloc`, `realloc`, `operator new`, and `operator new[]` without modifying or recompiling Eagle_Main. Produces periodic snapshots showing which callers are leaking memory, sampled backtraces, and a final verdict on exit.
+Intercepts `malloc`, `free`, `calloc`, `realloc`, `operator new`, and `operator new[]` without modifying or recompiling YourApp_Main. Produces periodic snapshots showing which callers are leaking memory, sampled backtraces, and a final verdict on exit.
 
 ---
 
@@ -10,10 +10,10 @@ Intercepts `malloc`, `free`, `calloc`, `realloc`, `operator new`, and `operator 
 
 ```bash
 # Deploy, run for 20 minutes, collect results, clean up:
-./scripts/deploy_and_run.sh 192.168.1.100
+./scripts/deploy_and_run.sh <panel_ip> (xxx.xxx.x.xxx)
 
 # Longer run with auto-resolve:
-./scripts/deploy_and_run.sh 192.168.1.100 -t 60 -b eagle_binaries/Eagle_Main_unstripped
+./scripts/deploy_and_run.sh <panel_ip> -t 60 -b YourApp_binaries/YourApp_Main_unstripped
 ```
 
 ## Manual Workflow (Step by Step)
@@ -26,7 +26,7 @@ cd Tools/malloc_track/scripts
 # Output: ../bin/malloc_track.so
 ```
 
-Requires the ARM cross-compiler in PATH (same toolchain used for Eagle_Main).
+Requires the ARM cross-compiler in PATH (same toolchain used for YourApp_Main).
 
 ### 2. Deploy to Panel
 
@@ -36,20 +36,20 @@ scp bin/malloc_track.so root@<panel_ip>:/tmp/
 
 ### 3. Activate
 
-Edit the Eagle_Main systemd service to inject `LD_PRELOAD`:
+Edit the YourApp_Main systemd service to inject `LD_PRELOAD`:
 
 ```bash
 # On the panel:
 sed -i '/\[Service\]/a Environment="LD_PRELOAD=/tmp/malloc_track.so"' \
-    /lib/systemd/system/01eagleMain.service
+    /lib/systemd/system/YourApp'sMain.service
 
 systemctl daemon-reload
-systemctl restart 01eagleMain.service
+systemctl restart YourApp'sMain.service
 ```
 
 ### 4. Wait
 
-Let Eagle_Main run for **10–30 minutes** (longer = more confident results). malloc_track writes periodic snapshots to `/tmp/malloc_track_dump.txt`.
+Let YourApp_Main run for **10–30 minutes** (longer = more confident results). malloc_track writes periodic snapshots to `/tmp/malloc_track_dump.txt`.
 
 ```bash
 # Check progress:
@@ -69,9 +69,9 @@ scp root@<panel_ip>:/tmp/malloc_track_*.txt ./logs/
 
 ```bash
 # On the panel:
-sed -i '/LD_PRELOAD.*malloc_track/d' /lib/systemd/system/01eagleMain.service
+sed -i '/LD_PRELOAD.*malloc_track/d' /lib/systemd/system/YourApp'sMain.service
 systemctl daemon-reload
-systemctl restart 01eagleMain.service
+systemctl restart YourApp'sMain.service
 rm /tmp/malloc_track.so /tmp/malloc_track_*.txt
 ```
 
@@ -79,7 +79,7 @@ rm /tmp/malloc_track.so /tmp/malloc_track_*.txt
 
 ```bash
 cd logs
-../scripts/resolve_leaks.sh ../eagle_binaries/Eagle_Main_unstripped
+../scripts/resolve_leaks.sh ../YourApp_binaries/YourApp_Main_unstripped
 ```
 
 ### 8. Generate Interactive HTML Report
@@ -87,11 +87,11 @@ cd logs
 ```bash
 # From WSL (needs ARM addr2line + Python 3):
 cd Tools/malloc_track
-./scripts/generate_report.sh            # defaults: logs/, eagle_binaries/, -> docs/leak_report.html
+./scripts/generate_report.sh            # defaults: logs/, YourApp_binaries/, -> docs/leak_report.html
 ./scripts/generate_report.sh --open     # auto-open in Windows browser
 
 # Or directly:
-python3 scripts/generate_report.py -l logs/ -b eagle_binaries/Eagle_Main_unstripped
+python3 scripts/generate_report.py -l logs/ -b YourApp_binaries/YourApp_Main_unstripped
 ```
 
 Opens a self-contained dark-themed HTML dashboard with:
@@ -101,14 +101,14 @@ Opens a self-contained dark-themed HTML dashboard with:
 - **Backtraces** — expandable per-caller stack traces with resolved frames
 - **Raw Logs** — syntax-highlighted original log files
 
-Just update the files in `logs/` and `eagle_binaries/`, re-run the script, and refresh the report.
+Just update the files in `logs/` and `YourApp_binaries/`, re-run the script, and refresh the report.
 
 Or manually:
 ```bash
-arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x<address>
+arm-fslc-linux-gnueabi-addr2line -e YourApp_Main_unstripped -f -C 0x<address>
 ```
 
-> **PIE Binary Note**: Eagle_Main is Position-Independent (PIE). You must subtract the PIE base address (first line of `malloc_track_maps.txt`) from the runtime address before passing it to `addr2line`. The `resolve_leaks.sh` script handles this automatically.
+> **PIE Binary Note**: YourApp_Main is Position-Independent (PIE). You must subtract the PIE base address (first line of `malloc_track_maps.txt`) from the runtime address before passing it to `addr2line`. The `resolve_leaks.sh` script handles this automatically.
 
 ---
 
@@ -129,8 +129,8 @@ arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x<address>
 
      #  Caller      Module            Live Cnt    D.Cnt   Live Size      D.Size     Allocs     Frees  Free%    AvgSz  Status
   ----  ----------  ----------------  ---------  --------  ----------  ----------  ---------  ---------  -----  -------  ------------
-     1  0x00ac9503  Eagle_Main           13,698    +1,650      246 KB     +27 KB     41,234     27,536    66%     17 B  *** LEAK ***
-     2  0x008a9250  Eagle_Main           12,431       +12      321 KB      +1 KB    274,867    262,436    95%     34 B  ~ growing ~
+     1  0x00ac9503  YourApp_Main           13,698    +1,650      246 KB     +27 KB     41,234     27,536    66%     17 B  *** LEAK ***
+     2  0x008a9250  YourApp_Main           12,431       +12      321 KB      +1 KB    274,867    262,436    95%     34 B  ~ growing ~
      3  0x754c6f2f  libstdc++             7,031         0      180 KB          0     27,870     20,839    74%     92 B  ok
 ```
 
@@ -159,17 +159,17 @@ Written automatically when the process exits:
   TOP LEAKERS AT EXIT (sorted by live bytes, descending):
      #  Caller      Module            Live Cnt   Live Size     Allocs     Frees  Free%   Evicts
   ----  ----------  ----------------  ---------  ----------  ---------  ---------  -----  -------
-     1  0x00ac9503  Eagle_Main           13,698      246 KB     41,234     27,536    66%        0
+     1  0x00ac9503  YourApp_Main           13,698      246 KB     41,234     27,536    66%        0
 ```
 
 ### Backtrace Samples (malloc_track_btrace.txt)
 
 Shows sampled call stacks with module+offset resolution:
 ```
-BT#42 alloc#420000 caller=0x00ac9503 (Eagle_Main+0x0066c503) sz=17 depth=8
+BT#42 alloc#420000 caller=0x00ac9503 (YourApp_Main+0x0066c503) sz=17 depth=8
   [0] 0x76e12345  libc.so.6+0x00012345
-  [1] 0x00ac9503  Eagle_Main+0x0066c503
-  [2] 0x00ab1234  Eagle_Main+0x00654234
+  [1] 0x00ac9503  YourApp_Main+0x0066c503
+  [2] 0x00ab1234  YourApp_Main+0x00654234
   ...
 ```
 
@@ -186,9 +186,9 @@ Once you know the suspect address, get **every** backtrace for that specific cal
 ```bash
 # On the panel:
 sed -i '/\[Service\]/a Environment="LD_PRELOAD=/tmp/malloc_track.so"\nEnvironment="MALLOC_TRACK_TARGET=0x00ac9503"' \
-    /lib/systemd/system/01eagleMain.service
+    /lib/systemd/system/YourApp'sMain.service
 systemctl daemon-reload
-systemctl restart 01eagleMain.service
+systemctl restart YourApp'sMain.service
 ```
 
 Or with the wrapper:
@@ -254,9 +254,9 @@ Tools/malloc_track/
 │   └── resolve_v81.sh           #   Panel-specific address resolver
 ├── bin/                         # Build output
 │   └── malloc_track.so          #   Compiled shared library (ARM)
-├── eagle_binaries/              # Eagle_Main binaries for addr2line
-│   ├── Eagle_Main               #   Stripped binary (from panel)
-│   └── Eagle_Main_unstripped    #   Debug binary (with symbols)
+├── YourApp_binaries/              # YourApp_Main binaries for addr2line
+│   ├── YourApp_Main               #   Stripped binary (from panel)
+│   └── YourApp_Main_unstripped    #   Debug binary (with symbols)
 ├── logs/                        # Captured panel output logs
 │   ├── malloc_track_log.txt     #   All snapshots (append history)
 │   ├── malloc_track_dump.txt    #   Latest snapshot only
@@ -265,8 +265,8 @@ Tools/malloc_track/
 │   └── malloc_track_summary.txt #   Final verdict (on exit)
 └── docs/                        # Analysis notes, HTML reports & generated reports
     ├── leak_report.html             Generated interactive report
-    ├── Eagle_Main_Memory_Leak_Analysis.md
-    ├── eagle_main_leak_master.html
+    ├── YourApp_Main_Memory_Leak_Analysis.md
+    ├── YourApp_main_leak_master.html
     ├── isom_leak_callflow.html
     └── leak_simulation.html
 ```
@@ -307,7 +307,7 @@ Tools/malloc_track/
 
 ## FAQ
 
-**Q: Does it modify Eagle_Main?**
+**Q: Does it modify YourApp_Main?**
 A: No. It's a separate `.so` loaded via `LD_PRELOAD`. Zero changes to the application binary.
 
 **Q: Can I use it on other ARM applications?**
