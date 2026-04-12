@@ -7,21 +7,40 @@
  *   pointer map -> caller stats -> optional backtrace -> periodic snapshot
  */
 
+/*
+ * A fast, simple hash function for memory pointers.
+ * Pointers are usually aligned to 8 or 16 bytes, so we discard the lowest 3 bits.
+ * The XORs and multiplication help scramble the bits so that even sequential 
+ * allocations distribute evenly across the hash map.
+ * EXAMPLE: `ptr_hash(0x7fff4010)` might predictably map to array index slot `48,512`. 
+ * Later, `free(0x7fff4010)` will run this hash again, instantly checking slot `48,512` 
+ * to find the data instead of scanning linearly through 2 million items.
+ */
 static inline unsigned long ptr_hash(unsigned long p)
 {
     p >>= 3;
     p ^= (p >> 16);
-    p *= 0x45d9f3b;
+    p *= 0x45d9f3b; // Magic prime multiplier for hashing
     p ^= (p >> 16);
     return p & PTR_MAP_MASK;
 }
 
+/*
+ * Inserts a new allocation into our global tracking Hash Map.
+ * Uses 'linear probing' to handle collisions (if two pointers hash to the same slot,
+ * look at the next slot, and the next, up to 4 times).
+ * EXAMPLE: We want to track `0xABCD`. `ptr_hash(0xABCD)` spits out slot 10. If slot 10 
+ * is empty, we store it. If slot 10 is occupied by an older unfreed pointer, we check 11, 
+ * then 12, then 13. If all 4 are occupied by active pointers (a severe collision), we 
+ * forcefully evict slot 10's old pointer out of our system to make room for `0xABCD`.
+ */
 static void pmap_insert(unsigned long ptr, unsigned long caller, unsigned long sz)
 {
     unsigned long idx = ptr_hash(ptr);
     int probe;
     for (probe = 0; probe < 4; probe++) {
         unsigned long slot = (idx + probe) & PTR_MAP_MASK;
+        // If slot is empty (ptr == 0) or we are somehow replacing the exact same pointer:
         if (g_pmap[slot].ptr == 0 || g_pmap[slot].ptr == ptr) {
             if (g_pmap[slot].ptr == 0) g_pmap_used++;
             g_pmap[slot].ptr = ptr;
@@ -31,23 +50,36 @@ static void pmap_insert(unsigned long ptr, unsigned long caller, unsigned long s
         }
     }
 
+    // Hash map slot and the next 3 neighbors are full (collision!).
+    // We forcibly evict the oldest entry in this slot to make room for the new one.
     g_pmap_collisions++;
     {
         unsigned long slot = idx;
         unsigned long evicted_caller = g_pmap[slot].caller;
         int ei;
+        
+        // Find the caller who owned the evicted pointer and increment their evict_count
         for (ei = 0; ei < g_n; ei++) {
             if (g_tab[ei].caller == evicted_caller) {
                 g_tab[ei].evict_count++;
                 break;
             }
         }
+        
+        // Overwrite with the new data
         g_pmap[slot].ptr = ptr;
         g_pmap[slot].caller = caller;
         g_pmap[slot].size = sz;
     }
 }
 
+/*
+ * Removes a pointer from the Hash Map (called when memory is freed).
+ * Returns 1 if the pointer was found and successfully removed, 0 otherwise.
+ * EXAMPLE: `free(0xABCD)` is called. `ptr_hash` points us straight to slot 10. We see 
+ * `0xABCD` sitting there, extract who originally allocated it (so we can update their 
+ * individual stats), clear the array slot to `0`, and return `1` for success.
+ */
 static int pmap_remove(unsigned long ptr, unsigned long *out_caller, unsigned long *out_sz)
 {
     unsigned long idx = ptr_hash(ptr);
@@ -55,18 +87,35 @@ static int pmap_remove(unsigned long ptr, unsigned long *out_caller, unsigned lo
     for (probe = 0; probe < 4; probe++) {
         unsigned long slot = (idx + probe) & PTR_MAP_MASK;
         if (g_pmap[slot].ptr == ptr) {
+            // Found it! Pass the caller and size back out so we can update statistics.
             *out_caller = g_pmap[slot].caller;
             *out_sz = g_pmap[slot].size;
+            
+            // Clear the slot
             g_pmap[slot].ptr = 0;
             g_pmap[slot].caller = 0;
             g_pmap[slot].size = 0;
             g_pmap_used--;
             return 1;
         }
+        // If we hit an empty slot, there's no point checking further.
         if (g_pmap[slot].ptr == 0) break;
     }
+    // Pointer not found (might have been evicted earlier due to collisions)
     return 0;
 }
+
+/*
+ * --------------------------------------------------------------------------
+ * The following functions (bt_write_hex, bt_write_dec, write_ralign, etc.) 
+ * are custom string formatters.
+ * We CANNOT use standard `printf`, `sprintf`, or `<iostream>` functions 
+ * because they often call `malloc` deep inside libc to allocate string buffers.
+ * Since we are currently INTERCEPTING malloc, calling printf here would cause 
+ * an infinite recursive loop and crash the program. 
+ * Therefore, we write raw text directly to file descriptors (fd) using `write`.
+ * --------------------------------------------------------------------------
+ */
 
 static void bt_write_hex(int fd, unsigned long v)
 {
@@ -136,6 +185,13 @@ static void bt_write_frames(int fd, void **bt, int n,
     (void)write(fd, "\n", 1);
 }
 
+/*
+ * Captures a full stack backtrace periodically to help debug where memory is allocated.
+ * `backtrace()` is a libc function that walks up the current call stack.
+ * EXAMPLE: If allocation #10,000 matches our sample interval, `backtrace()` halts execution 
+ * momentarily, inspects CPU registers, and figures out we are sitting in `malloc`, which 
+ * was called by `InitSystem()`, which was called by `main()`. It then dumps this text to disk.
+ */
 void sample_backtrace(unsigned long caller, size_t sz)
 {
     if (g_bt_samples >= BT_MAX_SAMPLES) return;
@@ -143,9 +199,10 @@ void sample_backtrace(unsigned long caller, size_t sz)
     {
         void *bt[BT_DEPTH];
         int depth = cfg_bt_depth < BT_DEPTH ? cfg_bt_depth : BT_DEPTH;
+        // Collect the call stack into `bt`
         int n = backtrace(bt, depth);
         int fd;
-        if (n < 3) return;
+        if (n < 3) return; // Ignore very short/broken stacks
 
         g_bt_samples++;
         fd = open(BT_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -354,16 +411,33 @@ static void write_avg_sz(int fd, unsigned long bytes, int width)
     write_ralign(fd, buf, len, width);
 }
 
+/*
+ * --------------------------------------------------------------------------
+ * CORE TRACKING ENGINE
+ * --------------------------------------------------------------------------
+ */
+
+/*
+ * Called for EVERY SINGLE memory allocation in the program.
+ * EXAMPLE: When `malloc(50)` runs, this function locks multithreading, bumps total allocations 
+ * +1, adds 50 bytes to global usage, tracks the pointer in the hashmap, credits the specific 
+ * Caller with 50 bytes, and if we hit an interval like #500,000, triggers a massive 
+ * bubble sort to write the Top Leakers table out to disk.
+ */
 void record_alloc(unsigned long caller, unsigned long ptr, size_t sz)
 {
+    // Use mutex locks because multi-threaded programs will call malloc simultaneously!
     pthread_mutex_lock(&g_mtx);
 
+    // Global stats
     g_cnt++;
     g_bytes += sz;
     g_dump_cnt++;
 
+    // Track the individual pointer so we can untrack it later during free()
     pmap_insert(ptr, caller, sz);
 
+    // Track statistics for the specific caller (the function that asked for memory)
     {
         int idx = find_or_add_caller(caller);
         if (idx >= 0) {
@@ -374,6 +448,8 @@ void record_alloc(unsigned long caller, unsigned long ptr, size_t sz)
         }
     }
 
+    // Every time we hit the interval threshold (e.g. 500,000 allocations),
+    // we take a snapshot of the current state of memory and log it.
     if (g_dump_cnt >= cfg_dump_interval) {
         unsigned long elapsed;
         unsigned long vmdata_kb = 0;
@@ -382,6 +458,8 @@ void record_alloc(unsigned long caller, unsigned long ptr, size_t sz)
 
         g_dump_cnt = 0;
         g_snap_num++;
+        
+        // Ensure we have a copy of the OS memory maps so we can resolve addresses
         capture_maps_lazy();
 
         {
@@ -705,6 +783,13 @@ void record_alloc(unsigned long caller, unsigned long ptr, size_t sz)
     pthread_mutex_unlock(&g_mtx);
 }
 
+/*
+ * Called for EVERY SINGLE free() in the program.
+ * EXAMPLE: When `free(0x123)` runs, we pull `0x123` from `pmap_remove()`. It tells us 
+ * that function `0x444` originally asked for 50 bytes. We lookup function `0x444` in our 
+ * `g_tab` stats, subtract `50` from their active live bytes, decrease their active pointer 
+ * count by 1, and unlock the thread.
+ */
 void record_free(unsigned long ptr)
 {
     unsigned long caller;
@@ -712,14 +797,18 @@ void record_free(unsigned long ptr)
 
     pthread_mutex_lock(&g_mtx);
 
+    // If we successfully found this pointer in our tracking map:
     if (pmap_remove(ptr, &caller, &sz)) {
         int idx;
         g_free_cnt++;
-        idx = find_or_add_caller(caller);
+        idx = find_or_add_caller(caller); // Find the original caller who requested it
+        
+        // Update their statistics downwards (they owe us one less allocation!)
         if (idx >= 0) {
             g_tab[idx].free_count++;
             g_tab[idx].free_bytes += sz;
             if (g_tab[idx].live_count > 0) g_tab[idx].live_count--;
+            // Prevent underflow just in case we hit odd math
             if (g_tab[idx].live_bytes >= sz) g_tab[idx].live_bytes -= sz;
             else g_tab[idx].live_bytes = 0;
         }
