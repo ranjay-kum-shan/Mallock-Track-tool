@@ -17,6 +17,7 @@
 8. [Scripts](#8-scripts)
 9. [Output Files Reference](#9-output-files-reference)
 10. [Key Design Decisions](#10-key-design-decisions)
+11. [Application Impact & System Overhead](#11-application-impact--system-overhead)
 
 ---
 
@@ -685,5 +686,34 @@ One-off helpers for resolving specific library/panel addresses.
 | **Manual hex/decimal conversion** | `sprintf`/`strtol` may call `malloc` internally |
 | **Constructor/destructor** | Auto-init before `main()`, auto-summary on exit |
 | **4-file split** | Each file has a single responsibility — newcomers follow one path at a time |
-| **`track_allocation_if_needed()`** | DRY: 6 interceptors share one tracking path instead of duplicating inline logic |
 | **`extern` globals in header** | Variables defined once in `malloc_track.c`, shared across all translation units |
+
+---
+
+## 11. Application Impact & System Overhead
+
+Because `malloc_track` sits precisely between your application and the Operating System, it fundamentally changes runtime behavior. Here is what happens when you deploy this library against your main application:
+
+### 1. Memory Overhead (RAM Footprint)
+Your application will immediately use about **~50 MB** of extra RAM the second it starts.
+* **Why**: The tracker uses pre-allocated static arrays to avoid calling `malloc` itself. The `PTR_MAP_SIZE` is fixed to 2,097,152 entries. On a 64-bit system, each entry is 24 bytes (50.3 MB total).
+* **The Benefit**: It will **never** exceed this 50 MB footprint. The memory overhead is strictly bounded, meaning the tracking tool won't accidentally leak memory itself.
+
+### 2. CPU and Performance Overhead (Speed)
+The tool will cause noticeable, but manageable, performance slowdowns:
+* **Thread Contention**: If you have a highly multithreaded application, every single thread is forced to wait to acquire a `pthread_mutex` lock linearly every time it calls `malloc` or `free`. This will slow down heavily parallelized workloads.
+* **Micro-Stutters**: Every 500,000 allocations (the `DUMP_INTERVAL`), the tool pauses your entire application to parse data, run a bubble sort, and dump logs to your hard drive. This results in brief latency spikes every few seconds for aggressively allocating apps.
+* **Backtracing**: Unwinding the CPU call stack is extremely heavy on the processor. Because `BT_SAMPLE_RATE` is 10,000, your app smartly safely skips this heavy payload 9,999 times out of 10,000 to keep the host alive.
+
+### 3. Disk Space (I/O)
+The tool constantly drops files into your `/tmp/` directory.
+* The system limits `BT_MAX_SAMPLES` to 5000 records, so the `malloc_track_btrace.txt` file will securely cap out around **~5 MB to 10 MB** and stop growing.
+* The continuous log file (`/tmp/malloc_track_log.txt`) appends a snapshot block every 500,000 allocations. If you leave the application running for weeks, this specific text file might grow to hundreds of Megabytes.
+
+### 4. Tracking Accuracy (The "Eviction" Limit)
+If your application purposefully holds onto more than **~2.1 Million un-freed pointers** at the exact same moment, the tool's hash map will fill entirely. 
+* **It will NOT crash your app.**
+* Instead, it simply overwrites and kicks old pointers out of the tracking map (logging an `Evict` metric). You will lose analytical tracking accuracy for those evicted pointers, but your main application will continue functioning completely normally.
+
+> [!WARNING]
+> **Production Safety Verdict**: While it is extremely safe and robust for staging, debugging, and targeted long-term profiling, you should generally **NOT** compile or load this into customer-facing Production environments purely due to the `pthread_mutex` global lock and the fixed 50MB static footprint.
