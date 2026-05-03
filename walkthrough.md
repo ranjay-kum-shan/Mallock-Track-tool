@@ -690,6 +690,9 @@ One-off helpers for resolving specific library/panel addresses.
 
 ---
 
+
+
+
 ## 11. Application Impact & System Overhead
 
 Because `malloc_track` sits precisely between your application and the Operating System, it fundamentally changes runtime behavior. Here is what happens when you deploy this library against your main application:
@@ -717,3 +720,34 @@ If your application purposefully holds onto more than **~2.1 Million un-freed po
 
 > [!WARNING]
 > **Production Safety Verdict**: While it is extremely safe and robust for staging, debugging, and targeted long-term profiling, you should generally **NOT** compile or load this into customer-facing Production environments purely due to the `pthread_mutex` global lock and the fixed 50MB static footprint.
+
+
+
+## 12. Why do we need to "Ensure we know where the 'real' malloc is"?
+
+The phrase "Ensure we know where the 'real' malloc is" refers to solving the core problem of interception loops.
+
+When you inject this tracking tool into an application, you are telling the Linux operating system: "Whenever the application asks for memory, send them to my custom malloc() function instead of the standard system one."
+
+But there is a catch: Your custom function doesn't actually know how to negotiate with the OS hardware to give out memory. You still need the standard, native C Library (libc) to do the heavy lifting of actually granting memory.
+
+So, your custom malloc must act as a middle-man. To do this, it calls resolve() (and specifically dlsym(RTLD_NEXT, "malloc")) which tells Linux: "Find the original, native malloc function that I just intercepted, and give me a direct line to it so I can use it secretly."
+
+A Real-World Example
+Imagine you are at a fast-food restaurant:
+
+The Application: A customer ordering a burger.
+The "Real" Malloc (libc): The Cook sitting in the kitchen.
+Your malloc_track tool: A Cashier explicitly placed in between them.
+Normally, the customer yells their order straight to the Cook. But with malloc_track installed, you force the customer to talk to the Cashier.
+
+When the customer says "I need a burger" (malloc(50)):
+
+The Cashier realizes they don't know how to cook.
+(The Resolution Check): The Cashier turns around to "Ensure we know where the real Cook is" (resolve()).
+The Hand-off: The Cashier goes to the Cook and says "Make a burger" (real_malloc(50)).
+The tracking: The Cook hands the burger to the Cashier. The Cashier writes down "Customer X ordered a burger" in their notebook.
+The Return: The Cashier turns around and hands the burger to the Customer.
+The customer has no idea they didn't talk directly to the Cook, and you successfully logged the transaction. If you didn't look up where the "Real" malloc was, your custom malloc tool would just endlessly loop calling itself until the application crashed!
+
+
