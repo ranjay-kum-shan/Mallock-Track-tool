@@ -1,30 +1,33 @@
 
 ========================================================================================================================
-  malloc_track v11  |  SNAPSHOT #18  |  Uptime: 60m 43s  |  VmData: 62.4 MB
+  malloc_track v11  |  SNAPSHOT #62  |  Uptime: 173m 26s  |  VmData: 64.8 MB
   --------------------------------------------------------------------------------
-  Allocs: 9,000,000  |  Frees: 8,877,943 (98%)  |  Live ptrs: 105,811  |  Evictions: 0
+  Allocs: 31,000,000  |  Frees: 30,825,902 (99%)  |  Live ptrs: 54,162  |  Evictions: 0
   --------------------------------------------------------------------------------
   HEALTH CHECK:  ATTENTION NEEDED
     *   SUSPECT: 1 caller(s) growing >10 KB/snapshot
-    ~   GROWING: 9 caller(s) slowly increasing
-    OK  STABLE:  502 caller(s)
-  ESTIMATED LEAK RATE: ~4 KB/min  (~0.2 MB/hour)
-  TIME TO OOM (512 MB ceiling): ~1641 hours
+    ~   GROWING: 12 caller(s) slowly increasing
+    OK  STABLE:  499 caller(s)
+  ESTIMATED LEAK RATE: ~6 KB/min  (~0.3 MB/hour)
+  TIME TO OOM (512 MB ceiling): ~1266 hours
 ========================================================================================================================
 
    #  Caller      Module             Live Cnt     D.Cnt   Live Size      D.Size     Allocs      Frees  Free%    AvgSz  Status
   ----  ----------  ----------------  ---------  --------  ----------  ----------  ---------  ---------  -----  -------  ------------
-   1  0x00b0aa6b  Eagle_Main           20,731      +872      363 KB      +14 KB     22,968      2,237     9%     20 B  * suspect *
-   2  0x00608bd4  Eagle_Main              480       +26       11 KB       +1 KB     44,360     43,880    98%     24 B  ~ growing ~
-   3  0x008af5dc  Eagle_Main                9        +9        1 KB       +1 KB         32         23    71%     16 B  ~ growing ~
-   4  0x008ae910  Eagle_Main              204        +9        1 KB       +1 KB      7,605      7,401    97%      7 B  ~ growing ~
-   5  0x00608ff8  Eagle_Main              149        +4        3 KB       +1 KB      3,607      3,458    95%     24 B  ~ growing ~
-   6  0x008af894  Eagle_Main               86        +3        1 KB       +1 KB     36,600     36,514    99%      6 B  ~ growing ~
-   7  0x00604a54  Eagle_Main              264       +11        2 KB       +1 KB     23,815     23,551    98%      8 B  ~ growing ~
-   8  0x7536cce5  librt-2.31.so           280        +9        2 KB       +1 KB     72,530     72,250    99%      8 B  ~ growing ~
-   9  0x008af36c  Eagle_Main                3        +3        1 KB       +1 KB        250        247    98%     16 B  ~ growing ~
-  10  0x00608344  Eagle_Main              122        +2        1 KB       +1 KB      3,607      3,485    96%      8 B  ~ growing ~
+   1  0x00b7b0a8  Eagle_Main            6,243       +20      2.3 MB      +12 KB  1,466,673  1,460,430    99%    509 B  * suspect *
+   2  0x005988b4  Eagle_Main            3,357       +54       78 KB       +1 KB    153,285    149,928    97%     24 B  ~ growing ~
+   3  0x00838f30  Eagle_Main           16,160       +34      408 KB       +1 KB  1,383,429  1,367,269    98%     32 B  ~ growing ~
+   4  0x0083f574  Eagle_Main            1,503       +29       38 KB       +1 KB    583,746    582,243    99%     19 B  ~ growing ~
+   5  0x00594734  Eagle_Main            3,920       +71       30 KB       +1 KB    253,805    249,885    98%      8 B  ~ growing ~
+   6  0x750a980d  libc-2.31.so             72        +1       21 KB       +1 KB     19,376     19,304    99%    312 B  ~ growing ~
+   7  0x0083e5f0  Eagle_Main            2,162       +32       17 KB       +1 KB    266,399    264,237    99%      7 B  ~ growing ~
+   8  0x005947ac  Eagle_Main            1,315       +26       10 KB       +1 KB     83,795     82,480    98%      8 B  ~ growing ~
+   9  0x00598cd8  Eagle_Main              427        +7       10 KB       +1 KB      9,647      9,220    95%     24 B  ~ growing ~
+  10  0x0061d430  Eagle_Main              178        +2       11 KB       +1 KB     10,005      9,827    98%     64 B  ~ growing ~
+  11  0x75325ce5  librt-2.31.so         1,634       +14       12 KB       +1 KB    202,083    200,449    99%      8 B  ~ growing ~
+  12  0x0083f220  Eagle_Main              154        +3        2 KB       +1 KB    116,196    116,042    99%     16 B  ~ growing ~
+  13  0x00598024  Eagle_Main              281        +3        2 KB       +1 KB      9,647      9,366    97%      8 B  ~ growing ~
 
-  [RESOLVE] Top leaker: 0x00b0aa6b (Eagle_Main+0x0066ca6b)
-    addr2line:  arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x00b0aa6b
-  [TARGET] Deep trace:  MALLOC_TRACK_TARGET=0x00b0aa6b LD_PRELOAD=/tmp/malloc_track.so <app>
+  [RESOLVE] Top leaker: 0x00b7b0a8 (Eagle_Main+0x0074d0a8)
+    addr2line:  arm-fslc-linux-gnueabi-addr2line -e Eagle_Main_unstripped -f -C 0x00b7b0a8
+  [TARGET] Deep trace:  MALLOC_TRACK_TARGET=0x00b7b0a8 LD_PRELOAD=/tmp/malloc_track.so <app>

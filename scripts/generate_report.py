@@ -7,16 +7,16 @@ addr2line, and produces a self-contained interactive HTML dashboard.
 
 Usage:
     python3 scripts/generate_report.py
-    python3 scripts/generate_report.py -l logs/ -b eagle_binaries/Eagle_Main_unstripped
+    python3 scripts/generate_report.py -l logs/ -b binaries/myapp.debug
     python3 scripts/generate_report.py -o docs/leak_report.html
 
 Requirements:
     - Python 3.6+
-    - ARM addr2line in PATH (for address resolution)
+    - addr2line in PATH for source resolution
     - malloc_track output files in logs/ directory
 """
 
-import os, sys, re, json, subprocess, argparse, html
+import os, sys, re, json, shutil, subprocess, argparse, html
 from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
@@ -25,9 +25,10 @@ from collections import defaultdict
 # PARSING
 # ─────────────────────────────────────────────────────────────────────────
 
-def parse_maps(path):
+def parse_maps(path, main_module_hint=None):
     """Parse malloc_track_maps.txt -> (pie_base, [(start, end, name), ...])."""
     entries = []
+    raw_entries = []
     pie_base = 0
     if not os.path.isfile(path):
         return pie_base, entries
@@ -40,9 +41,22 @@ def parse_maps(path):
             end = int(m.group(2), 16)
             perms = m.group(3)
             name = m.group(4).strip()
-            entries.append((start, end, name))
-            if 'Eagle_Main' in name and 'x' in perms and pie_base == 0:
+            raw_entries.append((start, end, perms, name))
+
+    for start, end, perms, name in raw_entries:
+        entries.append((start, end, name))
+
+    for start, _end, perms, name in raw_entries:
+        if 'x' not in perms:
+            continue
+        module_name = os.path.basename(name) if name else ''
+        if main_module_hint:
+            if module_name == main_module_hint:
                 pie_base = start
+                break
+        elif name.startswith('/'):
+            pie_base = start
+            break
     return pie_base, entries
 
 
@@ -52,6 +66,49 @@ def addr_to_module(addr_int, map_entries):
         if start <= addr_int < end:
             return os.path.basename(name) if name else '???'
     return '???'
+
+
+def auto_detect_binary(project_root):
+    """Try to locate a likely unstripped binary for addr2line resolution."""
+    candidates = []
+    env_binary = os.environ.get('HEAP_REAPER_BINARY')
+    if env_binary:
+        candidates.append(Path(env_binary))
+
+    search_roots = [project_root / 'binaries', project_root / 'eagle_binaries', project_root]
+    patterns = ['*_unstripped', '*.debug', '*.elf', '*.out']
+    for root in search_roots:
+        if not root.is_dir():
+            continue
+        for pattern in patterns:
+            candidates.extend(sorted(root.glob(pattern)))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def guess_main_module(map_entries):
+    """Best-effort guess for the main executable basename from /proc/self/maps."""
+    for _start, _end, name in map_entries:
+        module_name = os.path.basename(name) if name else ''
+        if module_name and not module_name.startswith('lib') and '.so' not in module_name:
+            return module_name
+    for _start, _end, name in map_entries:
+        module_name = os.path.basename(name) if name else ''
+        if module_name and module_name != '???':
+            return module_name
+    return None
+
+
+def should_resolve_module(module_name, main_module_name):
+    """Decide whether an address should be resolved against the supplied binary."""
+    if module_name == '???':
+        return True
+    if not main_module_name:
+        return True
+    return module_name == main_module_name
 
 
 def parse_snapshots(text):
@@ -147,8 +204,8 @@ def parse_snapshots(text):
                     status = 'baseline'
 
                 # Module name (new format has it, old doesn't)
-                mod_match = re.search(r'(?:Eagle_Main|lib\S+)', rest)
-                module = mod_match.group(0) if mod_match else ''
+                first_token = rest.split()[0] if rest.split() else ''
+                module = first_token if first_token and not re.match(r'[+\-\d]', first_token) else ''
 
                 # Map tokens to fields based on count
                 # Old format gives ~7 nums: live_cnt, d_cnt, live_bytes, d_bytes, allocs, frees, avg
@@ -206,14 +263,120 @@ def parse_backtraces(path):
 
 def find_addr2line():
     """Find ARM addr2line in PATH."""
-    for name in ['arm-fslc-linux-gnueabi-addr2line', 'arm-poky-linux-gnueabi-addr2line',
-                  'arm-linux-gnueabi-addr2line', 'addr2line']:
+    for name in ['aarch64-linux-gnu-addr2line', 'arm-fslc-linux-gnueabi-addr2line',
+                  'arm-poky-linux-gnueabi-addr2line', 'arm-linux-gnueabi-addr2line',
+                  'arm-linux-gnueabihf-addr2line', 'addr2line']:
         try:
             subprocess.run([name, '--version'], capture_output=True, timeout=5)
             return name
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue
     return None
+
+
+def prompts_enabled(no_prompt):
+    return (not no_prompt and not os.environ.get('HEAP_REAPER_NO_PROMPT')
+            and sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def apply_toolchain_path_hint(hint, current_addr2line=None):
+    """Apply a toolchain bin dir or addr2line override."""
+    if not hint:
+        return current_addr2line
+
+    path = Path(hint).expanduser()
+    if path.is_dir():
+        os.environ['PATH'] = str(path) + os.pathsep + os.environ.get('PATH', '')
+        return None
+    if path.is_file() and os.access(path, os.X_OK):
+        os.environ['PATH'] = str(path.parent) + os.pathsep + os.environ.get('PATH', '')
+        return str(path)
+
+    resolved = shutil.which(hint)
+    if resolved:
+        return hint
+
+    raise FileNotFoundError(f'Toolchain path not found: {hint}')
+
+
+def normalize_addr2line_command(command):
+    """Return a usable addr2line command or None if it cannot be found."""
+    if not command:
+        return None
+
+    path = Path(command).expanduser()
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path)
+
+    resolved = shutil.which(command)
+    if resolved:
+        return command
+
+    return None
+
+
+def confirm_resolution_inputs(binary, addr2line_cmd, module_hint, no_prompt, module_was_explicit):
+    """Confirm or override detected binary/addr2line settings for interactive runs."""
+    if not prompts_enabled(no_prompt):
+        return binary, addr2line_cmd, module_hint
+
+    current_binary = binary
+    current_addr2line = normalize_addr2line_command(addr2line_cmd)
+    current_module = module_hint
+
+    while True:
+        binary_valid = bool(current_binary and current_binary.is_file())
+        addr2line_valid = bool(normalize_addr2line_command(current_addr2line))
+
+        if binary_valid and not current_module and not module_was_explicit:
+            current_module = current_binary.name
+
+        if binary_valid and addr2line_valid:
+            resolved_addr2line = shutil.which(current_addr2line) or current_addr2line
+            print('\n  Detected resolution settings:')
+            print(f'    Binary:    {current_binary}')
+            print(f'    Addr2line: {resolved_addr2line}')
+            print(f'    Module:    {current_module or "<auto>"}')
+            answer = input('  Use these resolution settings? [Y/n]: ').strip().lower()
+            if answer in ('', 'y', 'yes'):
+                return current_binary, current_addr2line, current_module
+            if answer not in ('n', 'no'):
+                print('  Please answer Y or N.', file=sys.stderr)
+                continue
+        else:
+            if not binary_valid:
+                print('\n  No valid binary found for resolution.')
+            if not addr2line_valid:
+                print('  No addr2line found in PATH.')
+
+        binary_hint = input('  Alternate binary path [Enter to keep current]: ').strip()
+        if binary_hint:
+            candidate = Path(binary_hint).expanduser()
+            if candidate.is_file():
+                current_binary = candidate
+                if not module_was_explicit:
+                    current_module = candidate.name
+            else:
+                print(f'  WARNING: Binary not found: {candidate}', file=sys.stderr)
+
+        toolchain_hint = input('  Alternate toolchain bin directory or addr2line path [Enter to keep current]: ').strip()
+        if toolchain_hint:
+            try:
+                current_addr2line = apply_toolchain_path_hint(toolchain_hint, current_addr2line)
+            except FileNotFoundError as exc:
+                print(f'  WARNING: {exc}', file=sys.stderr)
+                current_addr2line = None
+
+        current_addr2line = normalize_addr2line_command(current_addr2line)
+        if not current_addr2line:
+            current_addr2line = find_addr2line()
+
+        if current_binary and current_binary.is_file() and current_addr2line:
+            continue
+
+        answer = input('  Continue without address resolution? [y/N]: ').strip().lower()
+        if answer in ('y', 'yes'):
+            return current_binary, None, current_module
 
 
 def resolve_addresses(addrs, binary_path, pie_base, addr2line_cmd):
@@ -409,7 +572,7 @@ def generate_html(snapshots, backtraces, addr_map, maps_info, raw_files, output_
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>malloc_track — Leak Analysis Report</title>
+<title>heap-reaper — Leak Analysis Report</title>
 <style>
 :root{--bg:#0a0e17;--surface:#111827;--surface2:#131b2e;--border:#1e2d4a;--text:#c8d6e5;--dim:#6b7f99;--bright:#f0f6fc;--red:#ff4757;--green:#2ed573;--yellow:#ffa502;--blue:#00d2ff;--purple:#bc8cff;}
 *{margin:0;padding:0;box-sizing:border-box;}
@@ -476,7 +639,7 @@ tr.row-growing{background:rgba(210,153,34,0.06);}
     elapsed_str = f'{latest["elapsed"] // 60}m {latest["elapsed"] % 60}s' if latest else '--'
     vmdata_str = fmt_bytes(latest['vmdata_kb'] * 1024) if latest else '--'
     h.append(f'''<div class="header">
-<h1>malloc_track — Leak Analysis Report</h1>
+<h1>heap-reaper — Leak Analysis Report</h1>
 <div class="sub">Generated: {gen_time} &bull; {snap_info} &bull; Uptime: {elapsed_str} &bull; VmData: {vmdata_str}</div>
 </div>''')
 
@@ -690,14 +853,18 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='''Examples:
   python3 scripts/generate_report.py
-  python3 scripts/generate_report.py -l logs/ -b eagle_binaries/Eagle_Main_unstripped
+  python3 scripts/generate_report.py -l logs/ -b binaries/myapp.debug
+  python3 scripts/generate_report.py --toolchain-path /opt/sdk/bin
   python3 scripts/generate_report.py -o docs/my_report.html
 ''')
     parser.add_argument('-l', '--logs', default=None, help='Log files directory (default: auto-detect)')
     parser.add_argument('-b', '--binary', default=None, help='Unstripped binary for addr2line')
     parser.add_argument('-o', '--output', default=None, help='Output HTML path')
+    parser.add_argument('-m', '--module', default=None, help='Main module name to match in malloc_track_maps.txt')
+    parser.add_argument('--toolchain-path', default=None, help='Toolchain bin directory or addr2line path override')
     parser.add_argument('--addr2line', default=None, help='addr2line command override')
     parser.add_argument('--no-resolve', action='store_true', help='Skip addr2line resolution')
+    parser.add_argument('--no-prompt', action='store_true', help='Skip interactive binary/toolchain confirmation')
     args = parser.parse_args()
 
     # Auto-detect paths relative to script location
@@ -705,13 +872,34 @@ def main():
     project_root = script_dir.parent
 
     logs_dir = Path(args.logs) if args.logs else project_root / 'logs'
-    binary = Path(args.binary) if args.binary else project_root / 'eagle_binaries' / 'Eagle_Main_unstripped'
+    binary = Path(args.binary).expanduser() if args.binary else auto_detect_binary(project_root)
     output = Path(args.output) if args.output else project_root / 'docs' / 'leak_report.html'
+    module_was_explicit = bool(args.module)
+
+    a2l = normalize_addr2line_command(args.addr2line)
+    if args.toolchain_path:
+        try:
+            a2l = apply_toolchain_path_hint(args.toolchain_path, a2l)
+        except FileNotFoundError as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            sys.exit(1)
+        a2l = normalize_addr2line_command(a2l)
+
+    if not args.no_resolve:
+        if not a2l:
+            a2l = find_addr2line()
+        binary, a2l, main_module_hint = confirm_resolution_inputs(
+            binary, a2l, args.module or (binary.name if binary and binary.is_file() else None),
+            args.no_prompt, module_was_explicit
+        )
+    else:
+        main_module_hint = args.module or (binary.name if binary and binary.is_file() else None)
 
     print(f'  Project root: {project_root}')
     print(f'  Logs dir:     {logs_dir}')
-    print(f'  Binary:       {binary}')
+    print(f'  Binary:       {binary if binary else "<not provided>"}')
     print(f'  Output:       {output}')
+    print(f'  Module hint:  {main_module_hint or "<auto>"}')
     print()
 
     # ── Read raw files ──
@@ -753,10 +941,15 @@ def main():
     print(f'  Found {len(backtraces)} backtrace sample(s)')
 
     print('  Parsing memory maps...')
-    pie_base, map_entries = parse_maps(str(logs_dir / 'malloc_track_maps.txt'))
+    pie_base, map_entries = parse_maps(str(logs_dir / 'malloc_track_maps.txt'), main_module_hint)
     if pie_base:
         print(f'  PIE base: 0x{pie_base:08x}')
     print(f'  Map entries: {len(map_entries)}')
+
+    if not main_module_hint:
+        main_module_hint = guess_main_module(map_entries)
+        if main_module_hint:
+            print(f'  Main module:  {main_module_hint}')
 
     # ── Collect all addresses to resolve ──
     all_addrs = set()
@@ -764,13 +957,13 @@ def main():
         for c in s['callers']:
             a_int = int(c['addr'], 16)
             mod = addr_to_module(a_int, map_entries)
-            if 'Eagle_Main' in mod or mod == '???':
+            if should_resolve_module(mod, main_module_hint):
                 all_addrs.add(c['addr'])
     for bt in backtraces:
         for frame in bt['frames']:
             a_int = int(frame['addr'], 16)
             mod = addr_to_module(a_int, map_entries)
-            if 'Eagle_Main' in mod or mod == '???':
+            if should_resolve_module(mod, main_module_hint):
                 all_addrs.add(frame['addr'])
 
     print(f'\n  Addresses to resolve: {len(all_addrs)}')
@@ -782,8 +975,7 @@ def main():
             addr_map[a] = {'func': '???', 'loc': '???'}
         print('  Skipping addr2line resolution')
     else:
-        a2l = args.addr2line or find_addr2line()
-        if a2l and binary.is_file():
+        if a2l and binary and binary.is_file():
             print(f'  Using: {a2l}')
             print(f'  Binary: {binary}')
             addr_map = resolve_addresses(all_addrs, str(binary), pie_base, a2l)
@@ -792,8 +984,7 @@ def main():
         else:
             if not a2l:
                 print('  WARNING: No addr2line found in PATH. Addresses will not be resolved.')
-                print('  Hint: export PATH=/opt/iotgw-debug/3.1/sysroots/x86_64-fslcsdk-linux/usr/bin/arm-fslc-linux-gnueabi/:$PATH')
-            if not binary.is_file():
+            if not binary or not binary.is_file():
                 print(f'  WARNING: Binary not found: {binary}')
             for a in all_addrs:
                 addr_map[a] = {'func': '???', 'loc': '???'}

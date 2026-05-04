@@ -1,323 +1,304 @@
-# malloc_track — Memory Leak Detector for YourApp Panels
+# heap-reaper
 
-**Version 11** — LD_PRELOAD-based runtime memory leak detector for ARM YourApp_Main.
+LD_PRELOAD-based runtime memory leak tracker for Linux user-space applications, aimed at embedded and firmware teams who need something lighter-weight than a full debugger and easier to deploy on constrained targets.
 
-Intercepts `malloc`, `free`, `calloc`, `realloc`, `operator new`, and `operator new[]` without modifying or recompiling YourApp_Main. Produces periodic snapshots showing which callers are leaking memory, sampled backtraces, and a final verdict on exit.
+It intercepts `malloc`, `free`, `calloc`, `realloc`, `operator new`, and `operator new[]` without recompiling the target process. It produces periodic snapshots, sampled backtraces, `/proc/self/maps` capture, and a final exit summary.
 
----
+## Scope
 
-## Quick Start (One Command)
+This tool is a good fit when the target is:
 
-```bash
-# Deploy, run for 20 minutes, collect results, clean up:
-./scripts/deploy_and_run.sh <panel_ip> (xxx.xxx.x.xxx)
+- A dynamically linked ELF process on Linux
+- Launchable with `LD_PRELOAD`, either directly or through systemd
+- Running on glibc-style systems where `dlsym`, `/proc/self/maps`, and `backtrace()` are available
 
-# Longer run with auto-resolve:
-./scripts/deploy_and_run.sh <panel_ip> -t 60 -b YourApp_binaries/YourApp_Main_unstripped
-```
+This tool is not a fit for:
 
-## Manual Workflow (Step by Step)
+- Bare-metal firmware or RTOS targets
+- Statically linked binaries
+- Kernel-space leaks
+- Deep origin tracking of the kind you would get from ASan or Valgrind on a desktop-class system
 
-### 1. Build
+## Quick Start
 
-```bash
-cd Tools/malloc_track/scripts
-./build.sh
-# Output: ../bin/malloc_track.so
-```
-
-Requires the ARM cross-compiler in PATH (same toolchain used for YourApp_Main).
-
-### 2. Deploy to Panel
+Build the shared library:
 
 ```bash
-scp bin/malloc_track.so root@<panel_ip>:/tmp/
+./scripts/build.sh
 ```
 
-### 3. Activate
-
-Edit the YourApp_Main systemd service to inject `LD_PRELOAD`:
+Run the end-to-end remote workflow on a systemd-managed target:
 
 ```bash
-# On the panel:
-sed -i '/\[Service\]/a Environment="LD_PRELOAD=/tmp/malloc_track.so"' \
-    /lib/systemd/system/YourApp'sMain.service
-
-systemctl daemon-reload
-systemctl restart YourApp'sMain.service
+./scripts/deploy_and_run.sh 192.168.1.20 --service myapp.service -b binaries/myapp.debug
 ```
 
-### 4. Wait
-
-Let YourApp_Main run for **10–30 minutes** (longer = more confident results). malloc_track writes periodic snapshots to `/tmp/malloc_track_dump.txt`.
+Generate an HTML report from collected logs:
 
 ```bash
-# Check progress:
-cat /tmp/malloc_track_dump.txt
+./scripts/generate_report.sh --binary binaries/myapp.debug --open
 ```
 
-### 5. Collect
-
-Copy the output files from the panel:
-
-```bash
-mkdir -p logs
-scp root@<panel_ip>:/tmp/malloc_track_*.txt ./logs/
-```
-
-### 6. Deactivate (Important!)
-
-```bash
-# On the panel:
-sed -i '/LD_PRELOAD.*malloc_track/d' /lib/systemd/system/YourApp'sMain.service
-systemctl daemon-reload
-systemctl restart YourApp'sMain.service
-rm /tmp/malloc_track.so /tmp/malloc_track_*.txt
-```
-
-### 7. Resolve Addresses
+If you already have logs and only want source resolution:
 
 ```bash
 cd logs
-../scripts/resolve_leaks.sh ../YourApp_binaries/YourApp_Main_unstripped
+../scripts/resolve_leaks.sh --binary ../binaries/myapp.debug
 ```
 
-### 8. Generate Interactive HTML Report
+## Main Workflows
+
+### 1. Direct Launch
+
+For a process you can start yourself:
 
 ```bash
-# From WSL (needs ARM addr2line + Python 3):
-cd Tools/malloc_track
-./scripts/generate_report.sh            # defaults: logs/, YourApp_binaries/, -> docs/leak_report.html
-./scripts/generate_report.sh --open     # auto-open in Windows browser
-
-# Or directly:
-python3 scripts/generate_report.py -l logs/ -b YourApp_binaries/YourApp_Main_unstripped
+LD_PRELOAD=/path/to/malloc_track.so ./myapp
 ```
 
-Opens a self-contained dark-themed HTML dashboard with:
-- **Dashboard** — summary cards, health status, top leakers
-- **Callers** — full table with resolved function names, source locations, searchable
-- **Trends** — SVG chart of memory growth across snapshots
-- **Backtraces** — expandable per-caller stack traces with resolved frames
-- **Raw Logs** — syntax-highlighted original log files
-
-Just update the files in `logs/` and `YourApp_binaries/`, re-run the script, and refresh the report.
-
-Or manually:
-```bash
-arm-fslc-linux-gnueabi-addr2line -e YourApp_Main_unstripped -f -C 0x<address>
-```
-
-> **PIE Binary Note**: YourApp_Main is Position-Independent (PIE). You must subtract the PIE base address (first line of `malloc_track_maps.txt`) from the runtime address before passing it to `addr2line`. The `resolve_leaks.sh` script handles this automatically.
-
----
-
-## Reading the Output
-
-### Snapshot (malloc_track_dump.txt)
-
-```
-  malloc_track v11  |  SNAPSHOT #5  |  Uptime: 25m 30s  |  VmData: 96.0 MB
-  --------------------------------------------------------------------------------
-  Allocs: 2,500,000  |  Frees: 2,120,000 (84%)  |  Live ptrs: 380,000  |  Evictions: 0
-  --------------------------------------------------------------------------------
-  HEALTH CHECK:  ATTENTION NEEDED
-    *** LEAK:    1 caller(s) growing >100 KB/snapshot
-    OK  STABLE:  45 caller(s)
-  ESTIMATED LEAK RATE: ~4 KB/min  (~0.2 MB/hour)
-  ========================================================...
-
-     #  Caller      Module            Live Cnt    D.Cnt   Live Size      D.Size     Allocs     Frees  Free%    AvgSz  Status
-  ----  ----------  ----------------  ---------  --------  ----------  ----------  ---------  ---------  -----  -------  ------------
-     1  0x00ac9503  YourApp_Main           13,698    +1,650      246 KB     +27 KB     41,234     27,536    66%     17 B  *** LEAK ***
-     2  0x008a9250  YourApp_Main           12,431       +12      321 KB      +1 KB    274,867    262,436    95%     34 B  ~ growing ~
-     3  0x754c6f2f  libstdc++             7,031         0      180 KB          0     27,870     20,839    74%     92 B  ok
-```
-
-**Key columns:**
-| Column | Meaning |
-|--------|---------|
-| `#` | Row number for easy reference |
-| `Caller` | Return address of the allocation call site |
-| `Module` | Which binary/library the caller belongs to |
-| `Live Cnt` | Number of allocations currently alive (not freed) |
-| `D.Cnt` | Change since last snapshot (positive = growing) |
-| `Live Size` | Total bytes currently alive (human-readable KB/MB) |
-| `D.Size` | Change in size since last snapshot (**leak signal**) |
-| `Free%` | Percentage of allocations freed (low = suspicious) |
-| `AvgSz` | Average allocation size for this caller |
-| `Status` | `*** LEAK ***` (>100KB/snap), `* suspect *` (>10KB), `~ growing ~`, `ok` |
-
-**The #1 rule:** A consistent positive `D.Size` across 3+ snapshots = leak.
-
-### Final Summary (malloc_track_summary.txt)
-
-Written automatically when the process exits:
-```
-  VERDICT: LEAKS DETECTED -- 2 caller(s) hold 246 KB at exit.
-
-  TOP LEAKERS AT EXIT (sorted by live bytes, descending):
-     #  Caller      Module            Live Cnt   Live Size     Allocs     Frees  Free%   Evicts
-  ----  ----------  ----------------  ---------  ----------  ---------  ---------  -----  -------
-     1  0x00ac9503  YourApp_Main           13,698      246 KB     41,234     27,536    66%        0
-```
-
-### Backtrace Samples (malloc_track_btrace.txt)
-
-Shows sampled call stacks with module+offset resolution:
-```
-BT#42 alloc#420000 caller=0x00ac9503 (YourApp_Main+0x0066c503) sz=17 depth=8
-  [0] 0x76e12345  libc.so.6+0x00012345
-  [1] 0x00ac9503  YourApp_Main+0x0066c503
-  [2] 0x00ab1234  YourApp_Main+0x00654234
-  ...
-```
-
----
-
-## Two-Pass Workflow
-
-### Pass 1: Discovery
-Run with no special env vars. Examine the dump to find suspect caller addresses.
-
-### Pass 2: Deep-Trace
-Once you know the suspect address, get **every** backtrace for that specific caller:
+Or with a focused deep trace for one suspect caller:
 
 ```bash
-# On the panel:
-sed -i '/\[Service\]/a Environment="LD_PRELOAD=/tmp/malloc_track.so"\nEnvironment="MALLOC_TRACK_TARGET=0x00ac9503"' \
-    /lib/systemd/system/YourApp'sMain.service
-systemctl daemon-reload
-systemctl restart YourApp'sMain.service
+LD_PRELOAD=/path/to/malloc_track.so \
+MALLOC_TRACK_TARGET=0x00ac9503 \
+./myapp
 ```
 
-Or with the wrapper:
+### 2. Remote systemd Service
+
+For a remote Linux target where the application is managed by systemd:
+
 ```bash
-./scripts/deploy_and_run.sh 192.168.1.100 --target 0x00ac9503
+./scripts/deploy_and_run.sh <host> --service <service-name> -t 30 -b /path/to/unstripped-binary
 ```
 
-Results go to `/tmp/malloc_track_target_bt.txt`.
+The wrapper now uses a systemd drop-in under `/etc/systemd/system/<service>.d/` instead of editing the vendor unit file in place.
 
----
+### 3. Manual systemd Flow
 
-## Environment Variables
+If you want to do the activation manually:
 
-All settings are tunable at runtime without recompiling:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MALLOC_TRACK_INTERVAL` | `500000` | Allocs between snapshots. Lower = more frequent snapshots. |
-| `MALLOC_TRACK_SAMPLE_RATE` | `10000` | Backtrace sample every Nth allocation. Lower = more samples. |
-| `MALLOC_TRACK_BT_DEPTH` | `12` | Backtrace frame depth (4–32). Deeper = more context, slightly slower. |
-| `MALLOC_TRACK_OOM_CEILING_KB` | `524288` | Expected memory ceiling (KB) for time-to-OOM calculation. |
-| `MALLOC_TRACK_TARGET` | *(none)* | Caller address for deep-trace mode (captures every BT from this caller). |
-
-Example: faster snapshots with deeper stacks:
 ```bash
-Environment="LD_PRELOAD=/tmp/malloc_track.so"
-Environment="MALLOC_TRACK_INTERVAL=100000"
-Environment="MALLOC_TRACK_BT_DEPTH=16"
+scp bin/malloc_track.so root@<host>:/tmp/
+
+ssh root@<host> "mkdir -p /etc/systemd/system/myapp.service.d && \
+printf '%s\n' '[Service]' 'Environment=\"LD_PRELOAD=/tmp/malloc_track.so\"' \
+> /etc/systemd/system/myapp.service.d/heap-reaper.conf && \
+systemctl daemon-reload && systemctl restart myapp.service"
 ```
 
----
+To remove it later:
+
+```bash
+ssh root@<host> "rm -f /etc/systemd/system/myapp.service.d/heap-reaper.conf && \
+systemctl daemon-reload && systemctl restart myapp.service && \
+rm -f /tmp/malloc_track.so /tmp/malloc_track_*.txt"
+```
+
+## Build Notes
+
+The build script is now compiler- and sysroot-driven instead of depending on one project-specific SDK layout.
+
+On an interactive terminal, the build script now shows the detected compiler and sysroot before building and lets you override the toolchain with a different SDK root, bin path, or compiler path.
+
+Examples:
+
+```bash
+./scripts/build.sh
+./scripts/build.sh --toolchain-path /opt/sdk
+./scripts/build.sh --toolchain-path /opt/sdk/sysroots/x86_64/usr/bin/arm-linux-gnueabi
+./scripts/build.sh --arch armv7 --sysroot /opt/sdk/sysroots/armv7
+./scripts/build.sh --ptr-map-bits 22 --max-callers 2048
+./scripts/build.sh --cc aarch64-linux-gnu-gcc --output bin/malloc_track-aarch64.so
+```
+
+Supported build knobs:
+
+- `CC` or `--cc`
+- `CROSS_COMPILE`
+- `SYSROOT` or `--sysroot`
+- `--toolchain-path`
+- `--no-prompt`
+- `--ptr-map-bits`
+- `--max-callers`
+- `EXTRA_CFLAGS`
+- `EXTRA_LDFLAGS`
 
 ## Output Files
 
-| File | Description |
-|------|-------------|
-| `/tmp/malloc_track_log.txt` | All snapshots (append-only history) |
-| `/tmp/malloc_track_dump.txt` | Latest snapshot only (quick check) |
-| `/tmp/malloc_track_btrace.txt` | Sampled backtraces |
-| `/tmp/malloc_track_maps.txt` | Process memory map (for PIE offset calculation) |
-| `/tmp/malloc_track_summary.txt` | **Final verdict** — written on process exit |
-| `/tmp/malloc_track_target_bt.txt` | Targeted deep-trace backtraces (Pass 2 only) |
+The tracker writes these files under `MALLOC_TRACK_OUTPUT_DIR` (default `/tmp`). The remote wrapper sets that to the chosen `--remote-dir` so deployment and collected logs stay in the same location.
 
----
+| File | Purpose |
+|------|---------|
+| `<output-dir>/malloc_track_log.txt` | Full snapshot history |
+| `<output-dir>/malloc_track_dump.txt` | Latest snapshot only |
+| `<output-dir>/malloc_track_btrace.txt` | Sampled backtraces |
+| `<output-dir>/malloc_track_maps.txt` | Captured process memory map |
+| `<output-dir>/malloc_track_summary.txt` | Final verdict written on exit |
+| `<output-dir>/malloc_track_target_bt.txt` | Deep-trace backtraces for `MALLOC_TRACK_TARGET` |
 
-## File Structure
+## Reading the Output
 
-```
-Tools/malloc_track/
-├── README.md                    # This file
-├── src/                         # Source code
-│   ├── malloc_track.c           #   Entry points, globals, constructor/destructor
-│   ├── malloc_track_runtime.c   #   Bootstrap allocator, dlsym, maps parsing
-│   ├── malloc_track_tracking.c  #   Pointer map, backtraces, snapshots, summary
-│   └── malloc_track_internal.h  #   Shared config, structs, internal prototypes
-├── scripts/                     # Build, deploy, and resolve scripts
-│   ├── build.sh                 #   Cross-compile for ARM
-│   ├── deploy_and_run.sh        #   One-command workflow automation
-│   ├── generate_report.sh       #   HTML report generator (wrapper)
-│   ├── generate_report.py       #   HTML report generator (Python)
-│   ├── resolve_leaks.sh         #   Address → source line resolver
-│   ├── resolve_lib.sh           #   Resolve shared library addresses
-│   └── resolve_v81.sh           #   Panel-specific address resolver
-├── bin/                         # Build output
-│   └── malloc_track.so          #   Compiled shared library (ARM)
-├── YourApp_binaries/              # YourApp_Main binaries for addr2line
-│   ├── YourApp_Main               #   Stripped binary (from panel)
-│   └── YourApp_Main_unstripped    #   Debug binary (with symbols)
-├── logs/                        # Captured panel output logs
-│   ├── malloc_track_log.txt     #   All snapshots (append history)
-│   ├── malloc_track_dump.txt    #   Latest snapshot only
-│   ├── malloc_track_btrace.txt  #   Sampled backtraces
-│   ├── malloc_track_maps.txt    #   Process memory map
-│   └── malloc_track_summary.txt #   Final verdict (on exit)
-└── docs/                        # Analysis notes, HTML reports & generated reports
-    ├── leak_report.html             Generated interactive report
-    ├── YourApp_Main_Memory_Leak_Analysis.md
-    ├── YourApp_main_leak_master.html
-    ├── isom_leak_callflow.html
-    └── leak_simulation.html
+The primary signal is `D.Size` in the snapshot table.
+
+- `*** LEAK ***` means a caller is growing by more than 100 KB per snapshot.
+- `* suspect *` means more than 10 KB per snapshot.
+- `~ growing ~` means positive growth that is smaller but still worth watching.
+- `ok` means stable.
+
+The practical rule is simple: a consistently positive `D.Size` across 3 or more snapshots is a leak until proven otherwise.
+
+Backtrace samples are recorded as `module+offset`, for example:
+
+```text
+BT#42 alloc#420000 caller=0x00ac9503 (myapp+0x0066c503) sz=17 depth=8
+  [0] 0x76e12345  libc.so.6+0x00012345
+  [1] 0x00ac9503  myapp+0x0066c503
+  [2] 0x00ab1234  myapp+0x00654234
 ```
 
----
+## Address Resolution
 
-## How It Works (Technical Details)
+Use the helper script when you have the unstripped binary:
 
-1. **LD_PRELOAD injection**: Linux's dynamic linker loads `malloc_track.so` before `libc.so`, so our `malloc`/`free` run first.
+```bash
+./scripts/resolve_leaks.sh --binary /path/to/unstripped-binary
+```
 
-2. **Pointer hash map** (2M entries, ~24 MB): Maps every live `(ptr → caller, size)`. On `free`, the map credits the free back to the original caller.
+On an interactive terminal, `resolve_leaks.sh` now shows the detected binary and `addr2line` command before resolving and lets you override either one. Use `--toolchain-path` to point at a different toolchain bin directory or `--no-prompt` for scripted runs.
 
-3. **Per-caller stats table** (512 entries): Tracks `live_count`, `live_bytes`, cumulative allocs/frees, and delta-between-snapshots.
+For PIE executables, the resolver uses `malloc_track_maps.txt` to subtract the runtime base address before calling `addr2line`.
 
-4. **Backtrace sampling**: Every Nth allocation, captures an 8–12 frame backtrace via `glibc backtrace()` (uses `.ARM.exidx` unwind tables).
+Manual resolution looks like this:
 
-5. **No stdio**: All output uses raw `write()` syscalls to avoid re-entering `malloc` through `printf/fprintf`.
+```bash
+addr2line -e /path/to/unstripped-binary -f -C 0x<file-offset>
+```
 
-6. **No C++ linkage**: Compiled as pure C to avoid our own `operator new` being intercepted.
+## HTML Report
 
-7. **Small-module split**: The source is split by responsibility rather than by tiny helpers, so newcomers can follow the runtime path without jumping across too many files.
+The HTML report generator reads the collected logs, resolves caller addresses where possible, and emits a self-contained report at `docs/leak_report.html`.
 
----
+Interactive runs of `generate_report.py` use the same confirmation flow for the detected binary and `addr2line` tool. Use `--toolchain-path` to redirect resolution to a different toolchain, or `--no-prompt` to keep automation noninteractive.
+
+Examples:
+
+```bash
+./scripts/generate_report.sh
+./scripts/generate_report.sh --binary binaries/myapp.debug --open
+python3 scripts/generate_report.py --toolchain-path /opt/sdk/bin
+python3 scripts/generate_report.py -l logs/ -b binaries/myapp.debug -o docs/leak_report.html
+```
+
+The report includes:
+
+- Summary cards for allocations, frees, live pointers, and health state
+- Searchable caller table
+- Snapshot trend charts
+- Expandable sampled backtraces
+- Embedded raw logs
+
+## Runtime Tunables
+
+All tunables are runtime environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MALLOC_TRACK_INTERVAL` | `500000` | Allocations between snapshots |
+| `MALLOC_TRACK_SAMPLE_RATE` | `10000` | Sample one backtrace every N allocations |
+| `MALLOC_TRACK_BT_DEPTH` | `12` | Backtrace depth, 4 to 32 |
+| `MALLOC_TRACK_OOM_CEILING_KB` | `524288` | Memory ceiling used for time-to-OOM estimates |
+| `MALLOC_TRACK_OUTPUT_DIR` | `/tmp` | Directory where tracker logs and summaries are written |
+| `MALLOC_TRACK_TARGET` | *(none)* | Caller address for focused deep tracing |
+
+Example:
+
+```bash
+LD_PRELOAD=/tmp/malloc_track.so \
+MALLOC_TRACK_INTERVAL=100000 \
+MALLOC_TRACK_BT_DEPTH=16 \
+./myapp
+```
+
+## Implementation Notes
+
+The tracker is initialized in `malloc_track_init()` and resolves allocator entry points through `dlsym(RTLD_NEXT, ...)`.
+
+It records:
+
+- Immediate caller address using `__builtin_return_address(0)`
+- Pointer and size in a fixed hash map
+- Per-caller allocation and free counters
+- Optional sampled or targeted backtraces using `backtrace()`
+
+The current codebase now intercepts both 32-bit and 64-bit C++ `new` / `new[]` symbols in addition to the C allocation APIs.
+
+## Current Limitations
+
+The tool is broader than before, but it is still opinionated:
+
+- The remote wrapper assumes a systemd-managed service
+- Output file names are fixed, even though the output directory is configurable
+- External shared-library symbol resolution is not automated beyond module identification
+- The pointer map and caller table are fixed-size build-time structures
+- Static binaries and non-Linux targets are out of scope
+
+## Repo Layout
+
+```text
+.
+├── src/
+│   ├── malloc_track.c
+│   ├── malloc_track_runtime.c
+│   ├── malloc_track_tracking.c
+│   └── malloc_track_internal.h
+├── scripts/
+│   ├── build.sh
+│   ├── deploy_and_run.sh
+│   ├── generate_report.sh
+│   ├── generate_report.py
+│   ├── resolve_leaks.sh
+│   ├── resolve_lib.sh
+│   └── resolve_v81.sh
+├── bin/
+├── docs/
+├── eagle_binaries/
+└── sample output logs/
+```
+
+## Legacy, Examples, and Case Studies
+
+This repository still contains legacy Eagle-specific material because it was the original proving ground for the tool.
+
+- `docs/Eagle_Main_Memory_Leak_Analysis.md` is a concrete case study.
+- `docs/malloc_track_howto.md` documents the original Eagle panel workflow.
+- `scripts/resolve_lib.sh` and `scripts/resolve_v81.sh` are target-specific helper examples, not part of the generic workflow.
 
 ## Troubleshooting
 
-| Problem | Solution |
-|---------|----------|
-| No output files appear | Check `LD_PRELOAD` is set correctly: `cat /proc/<pid>/environ \| tr '\0' '\n' \| grep PRELOAD` |
-| Only 1 snapshot | Wait longer, or lower `MALLOC_TRACK_INTERVAL` to 100000 |
-| All addresses show `??` in addr2line | Use the **unstripped** binary (with debug symbols), not the stripped one |
-| addr2line gives wrong locations | Binary is PIE — subtract the base from `malloc_track_maps.txt` first. Use `resolve_leaks.sh`. |
-| Panel becomes slow | Normal — tracking adds ~5-10% overhead. Not suitable for production. |
-| "PtrMap evictions" is high | Increase `PTR_MAP_SIZE` in source. High evictions mean some frees aren't tracked. |
-| `Build fails: no compiler` | `export PATH=/opt/iotgw-debug/3.1/sysroots/x86_64-fslcsdk-linux/usr/bin/arm-fslc-linux-gnueabi/:$PATH` then `./scripts/build.sh` |
-
----
+| Problem | Fix |
+|---------|-----|
+| No output files appear | Verify the process actually launched with `LD_PRELOAD` and confirm the `.so` path exists on the target. |
+| Only one snapshot appears | Run longer or lower `MALLOC_TRACK_INTERVAL`. |
+| `addr2line` shows `??` everywhere | Use the unstripped binary with debug symbols, not the stripped runtime binary. |
+| Resolved locations are wrong | The target is probably PIE. Use `malloc_track_maps.txt` or `resolve_leaks.sh --base ...`. |
+| The target slows down | Expected. The tool adds memory and CPU overhead and is meant for debug runs, not production. |
+| High PtrMap evictions | Increase `PTR_MAP_SIZE` and rebuild. High evictions mean some frees cannot be matched back reliably. |
+| Build fails with no compiler found | Set `CC`, `CROSS_COMPILE`, or `SYSROOT`, or pass them to `./scripts/build.sh`. |
 
 ## FAQ
 
-**Q: Does it modify YourApp_Main?**
-A: No. It's a separate `.so` loaded via `LD_PRELOAD`. Zero changes to the application binary.
+**Does it modify the application binary?**
+No. It is a separate shared object loaded via `LD_PRELOAD`.
 
-**Q: Can I use it on other ARM applications?**
-A: Yes. It works with any dynamically-linked ARM 32-bit ELF binary.
+**What architectures can it be built for?**
+The build script now supports host or cross compilation. The most practical targets are `armv7`, `aarch64`, and `x86_64` Linux user-space applications.
 
-**Q: How much memory does it use?**
-A: ~24 MB for the pointer hash map + ~20 KB for the caller table. Fixed regardless of application size.
+**How much memory does it use?**
+The pointer hash map is fixed-size and is the dominant cost. On 32-bit targets the current defaults are around 24 MB plus the caller table and log buffers. On 64-bit targets the footprint is higher.
 
-**Q: What if the application crashes during tracking?**
-A: The summary file won't be written (destructor doesn't run on SIGKILL). But periodic snapshots in `malloc_track_log.txt` are still preserved.
+**What if the process crashes while tracking?**
+The destructor summary may not be written, but the periodic snapshots already emitted to `malloc_track_log.txt` remain useful.
 
-**Q: Can I run it in production?**
-A: Not recommended. The 5-10% performance overhead and 24 MB memory usage are acceptable for debug runs but not production.
+**Can it be left enabled in production?**
+That is not the intended mode. Use it for bounded diagnostic runs, then remove the preload and restart the service normally.

@@ -15,12 +15,12 @@
   TOP LEAKERS AT EXIT (sorted by live bytes, descending):
    #  Caller      Module             Live Cnt   Live Size     Allocs      Frees  Free%   Evicts
   ----  ----------  ----------------  ---------  ----------  ---------  ---------  -----  -------
-   1  0x004c518b  zsh                     371       18 KB        395         24     6%        0
-   2  0x75643473  libc-2.31.so              1        1 KB          1          0     0%        0
-   3  0x7561700f  libc-2.31.so              1        1 KB          2          1    50%        0
-   4  0x7567c831  libc-2.31.so             19        1 KB         19          0     0%        0
-   5  0x76f93759  ld-2.31.so                1        1 KB          1          0     0%        0
-   6  0x7567ce25  libc-2.31.so             10        1 KB         10          0     0%        0
+   1  0x0049118b  zsh                     371       18 KB        395         24     6%        0
+   2  0x75642473  libc-2.31.so              1        1 KB          1          0     0%        0
+   3  0x7561600f  libc-2.31.so              1        1 KB          2          1    50%        0
+   4  0x7567b831  libc-2.31.so             19        1 KB         19          0     0%        0
+   5  0x76f92759  ld-2.31.so                1        1 KB          1          0     0%        0
+   6  0x7567be25  libc-2.31.so             10        1 KB         10          0     0%        0
 
   To resolve addresses to source code:
     ./resolve_leaks.sh Eagle_Main_unstripped

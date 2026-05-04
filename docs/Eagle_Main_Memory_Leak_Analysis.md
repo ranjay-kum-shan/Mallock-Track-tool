@@ -1,91 +1,62 @@
-# Eagle_Main Memory Leak Root Cause Analysis
+# Eagle_Main Memory Leak — Root Cause Analysis
+***************************************************************************************************************************************************
 
-**Date:** March 30, 2026  
-**Binary:** Eagle_Main (ARM iMX6SX, PIE, glibc 2.31 ptmalloc2)  
-**Platform:** Honeywell Eagle Security Panel, single-core Cortex-A9, ~502 MB RAM  
-**Tool:** malloc_track.so v8.1 (LD_PRELOAD malloc/free interceptor with ptr-to-caller hash map)
-
----
-
-## 1. Problem Statement
-
-Eagle_Main's memory consumption increases linearly over time. VmData grows at approximately **173 kB/min**, eventually exhausting available RAM.
+Date: March 30, 2026
+Binary: Eagle_Main (ARM iMX6SX, PIE, glibc 2.31 ptmalloc2)
+Platform: Honeywell Eagle Security Panel, single-core Cortex-A9, ~502 MB RAM
+Tool: malloc_track.so v8.1 (LD_PRELOAD malloc/free interceptor with ptr-to-caller hash map)
 
 ---
 
-## 2. Investigation Methodology
+## The Problem
+***************************************************************************************************************************************************
 
-### 2.1 The Tracker: malloc_track.so
-
-A custom `LD_PRELOAD` shared library (`malloc_track.so`) was built that intercepts:
-- `malloc()`, `free()`, `calloc()`, `realloc()`
-- `operator new` / `operator new[]` (ARM mangled names `_Znwj` / `_Znaj`)
-
-For every allocation, the tracker records:
-- **Who** called it: `__builtin_return_address(0)` — the return address of the immediate caller
-- **What** pointer was returned
-- **How big** the allocation was
-
-These are stored in a **pointer hash map** (`g_pmap`, 1M entries) that maps `ptr → (caller, size)`.
-
-When `free()` is called, the tracker:
-1. Looks up the pointer in the hash map
-2. Finds the **original caller** who allocated it
-3. Credits that caller with a free (decrements `live_count` and `live_bytes`)
-4. Removes the entry from the hash map
-
-### 2.2 Key Metrics Per Caller
-
-| Metric | Meaning |
-|--------|---------|
-| `AllocCnt` | Cumulative number of malloc calls from this caller |
-| `FreeCnt` | Cumulative number of free calls attributed back to this caller |
-| `Live_Cnt` | `AllocCnt - FreeCnt` = number of currently-alive allocations |
-| `Live_Bytes` | Net bytes currently alive (allocated minus freed) |
-| `D_LiveCnt` | Delta of `Live_Cnt` since previous snapshot |
-| `D_LiveBytes` | **Delta of `Live_Bytes` since previous snapshot — THE PRIMARY LEAK SIGNAL** |
-| `AvgSz` | `AllocBytes / AllocCnt` = average allocation size |
-
-### 2.3 Why D_LiveBytes Is the Leak Signal
-
-- If a caller allocates memory that is properly freed later, `Live_Bytes` stays flat → `D_LiveBytes = 0`
-- If a caller allocates memory that is **never freed**, `Live_Bytes` grows every snapshot → `D_LiveBytes > 0`
-- A positive `D_LiveBytes` that is **consistent across many snapshots** = confirmed leak
-
-### 2.4 Snapshots
-
-Every 500,000 malloc calls, the tracker writes a snapshot to `/tmp/malloc_track_log.txt` (append) and `/tmp/malloc_track_dump.txt` (latest only). It also reads `VmData` from `/proc/self/status` and records elapsed time.
-
-### 2.5 Address Resolution
-
-All callers are recorded as raw runtime addresses (e.g., `0x00b05b53`). To convert to function names:
-
-1. Get the base address from `/proc/self/maps`:
-   ```
-   00499000-00e1f000 r-xp ... /honeywell/app/Eagle_Main
-   ```
-   Base = `0x00499000`
-
-2. Compute offset: `offset = runtime_address - base`
-   ```
-   0x00b05b53 - 0x00499000 = 0x66cb53
-   ```
-
-3. Use addr2line:
-   ```
-   arm-fslc-linux-gnueabi-addr2line -e Eagle_Main -f -C 0x66cb53
-   ```
-   Result: `google::protobuf::internal::ExtensionSet::GetFloat`
-
-For shared library addresses (e.g., starting with `0x75...` or `0x76...`), use the library's base from the maps file and the library's own binary.
+Eagle_Main's memory consumption increases linearly over time. VmData grows at roughly 173 kB/min with no plateau, eventually exhausting the panel's ~502 MB of available RAM.
 
 ---
 
-## 3. Tracker Health Assessment
+## How I Tracked It
+***************************************************************************************************************************************************
 
-Before trusting the data, verify the tracker's hash map isn't saturated.
+I built a custom `LD_PRELOAD` shared library — `malloc_track.so` — from [malloc_track.c](../src/malloc_track.c), [malloc_track_runtime.c](../src/malloc_track_runtime.c), and [malloc_track_tracking.c](../src/malloc_track_tracking.c). It intercepts [malloc()](../src/malloc_track.c#L147), [free()](../src/malloc_track.c#L159), [calloc()](../src/malloc_track.c#L168), [realloc()](../src/malloc_track.c#L187), [operator new](../src/malloc_track.c#L211), and [operator new[]](../src/malloc_track.c#L221) at runtime.
 
-### 3.1 PtrMap Saturation
+For every allocation, the tracker grabs three things: the caller address via `__builtin_return_address(0)`, the returned pointer, and the size. These go into a pointer hash map (`g_pmap`, declared in [malloc_track_internal.h](../src/malloc_track_internal.h#L75)) that maps `ptr → (caller, size)`. The run analyzed here used a 1M-entry map (1,048,576 slots).
+
+On `free()`, the tracker looks up the pointer via [pmap_remove()](../src/malloc_track_tracking.c#L51), credits the original caller with a free (decrements their `live_count` and `live_bytes`), and removes the entry. This way every free is attributed back to whoever originally allocated that memory.
+
+**The key metric is `D_LiveBytes`** — the delta of live bytes between snapshots. If a caller properly frees its memory, Live_Bytes stays flat and D_LiveBytes is zero. If it never frees, Live_Bytes grows every snapshot. A consistently positive D_LiveBytes across many snapshots is a confirmed leak.
+
+Snapshots are written every [DUMP_INTERVAL](../src/malloc_track_internal.h#L24) malloc calls (500K by default) to `/tmp/malloc_track_log.txt` (append) and `/tmp/malloc_track_dump.txt` (latest only), along with VmData from `/proc/self/status` and elapsed wall-clock time.
+
+**Resolving addresses.** All callers are recorded as raw runtime addresses. Since Eagle_Main is PIE, you subtract the base address from `/proc/self/maps` and use addr2line on the unstripped binary:
+
+```
+Base from maps: 0x00499000
+Offset: 0x00b05b53 - 0x00499000 = 0x66cb53
+
+arm-fslc-linux-gnueabi-addr2line -e Eagle_Main -f -C 0x66cb53
+→ google::protobuf::internal::ExtensionSet::GetFloat
+```
+
+For shared library addresses (0x75.../0x76...), use the library's own base and binary.
+
+**Quick code reference for this analysis:**
+
+| What | Where |
+|------|-------|
+| Startup / config | [malloc_track_init()](../src/malloc_track.c#L78), [parse_maps_table()](../src/malloc_track_runtime.c#L27) |
+| Caller capture | [malloc()](../src/malloc_track.c#L155), [calloc()](../src/malloc_track.c#L183), [realloc()](../src/malloc_track.c#L207), [operator new](../src/malloc_track.c#L217), [operator new[]](../src/malloc_track.c#L227) |
+| Pointer map ops | [pmap_insert()](../src/malloc_track_tracking.c#L19), [pmap_remove()](../src/malloc_track_tracking.c#L51) |
+| Leak counters / snapshots | [record_alloc()](../src/malloc_track_tracking.c#L357), [record_free()](../src/malloc_track_tracking.c#L708) |
+| Backtraces | [sample_backtrace()](../src/malloc_track_tracking.c#L139), [targeted_backtrace()](../src/malloc_track_tracking.c#L158) |
+| Exit summary | [malloc_track_fini()](../src/malloc_track.c#L232), [malloc_track_write_final_summary()](../src/malloc_track_tracking.c#L731) |
+
+---
+
+## Tracker Health — Can We Trust the Data?
+***************************************************************************************************************************************************
+
+Before drawing conclusions I needed to verify the tracker's hash map wasn't saturated to the point of producing garbage.
 
 | Snapshot | PtrMap Used | Capacity | Occupancy | Evictions | Status |
 |----------|-----------|----------|-----------|-----------|--------|
@@ -95,64 +66,49 @@ Before trusting the data, verify the tracker's hash map isn't saturated.
 | #50 | ~750,000 | 1,048,576 | ~72% | ~90,000 | Moderate |
 | #92 | 963,458 | 1,048,576 | 91.9% | 517,028 | Degraded |
 
-**Rule of thumb:** Data from snapshots with <10% occupancy is highly accurate. Data from >80% occupancy has some tracking loss but the top leakers are still correctly identified (their entries are continuously refreshed by new allocations).
+Below ~10% occupancy the data is highly accurate. Above ~80% there's some tracking loss, but the top leakers are still correctly identified because their entries are continuously refreshed by new allocations.
 
-**Key insight:** Even at snapshot #92 with 517K evictions, the #1 leaker's `D_LiveBytes` (+94,588) matches perfectly with the early snapshots (+95,727 at snap #3) when there were essentially zero evictions. This confirms the leak rate measurement is correct.
+The important thing: even at snapshot #92 with 517K evictions, the #1 leaker's D_LiveBytes (+94,588) lines up almost exactly with the early snapshots (+95,727 at snap #3) when there were essentially zero evictions. The leak rate measurement is solid regardless of late-run hash map pressure.
 
-### 3.2 Eviction Impact
-
-When the hash map is full and a new allocation needs a slot, it evicts an existing entry. This means:
-- The evicted allocation's future `free()` will not be tracked → inflates `live_count` for the evicted caller
-- However, the actively-leaking callers (who never free) are NOT impacted by evictions because their entries are never freed anyway
+When the map is full, evicted entries mean their future `free()` won't be tracked, which inflates `live_count` for those evicted callers. But actively-leaking callers (who never free anyway) are unaffected by evictions — their entries just sit in the map permanently.
 
 ---
 
-## 4. Data Analysis: Long Run (326 minutes, 92 snapshots)
+## Data — The Long Run (326 minutes, 92 snapshots)
+***************************************************************************************************************************************************
 
-### 4.1 VmData Growth
+**VmData growth:**
 
-| Snapshot | Elapsed | VmData (kB) | Δ from start |
-|----------|---------|-------------|--------------|
+| Snapshot | Elapsed | VmData (kB) | Change from start |
+|----------|---------|-------------|-------------------|
 | #1 | 0:00 | 49,040 | — |
 | #3 | 6:30 | 50,164 | +1,124 |
 | #92 | 326:18 | 105,468 | +56,428 |
 
-**Growth rate: 56,428 kB / 326 min = ~173 kB/min** (linear, no plateau)
+That's 56,428 kB over 326 minutes — roughly 173 kB/min, linear, no sign of leveling off.
 
-### 4.2 Top Leakers by D_LiveBytes
+**Top leakers at snapshot #92** (sorted by D_LiveBytes, the snap 91→92 delta):
 
-Sorted by `D_LiveBytes` at snapshot #92 (snap 91→92 delta):
+| Rank | Caller | Resolved Function | D_LiveCnt | D_LiveBytes | Live_Cnt | Live_Bytes | AvgSz |
+|------|--------|-------------------|-----------|-------------|----------|------------|-------|
+| 1 | `0x00b05b53` | protobuf ExtensionSet::GetFloat | +5,564 | +94,588 | 510,588 | 8,701,818 | 17 |
+| 2 | `0x00be63c8` | sqlite3CreateFunc | +19 | +12,008 | 10,536 | 2,928,800 | 510 |
+| 3 | `0x00603bd4` | Rb_tree\<HWSoftwareTimer*\>::clear | +44 | +1,056 | 4,280 | 102,720 | 24 |
+| 4 | `0x008aa894` | GCPSLHexConvert::Ascii2HexString | +9 | +336 | 926 | 30,352 | 23 |
+| 5 | `0x008a9910` | GCPSLKeyValue copy ctor | +16 | +149 | 1,425 | 11,506 | 8 |
+| 6 | `0x005ffa54` | ObjectEditingManager::Instance() | +17 | +136 | 1,527 | 12,216 | 8 |
+| 7 | `0x75f2ace5` | libstdc++ (string alloc) | +14 | +112 | 1,627 | 13,016 | 8 |
+| 8 | `0x005ffacc` | RuntimePersistenceManager::Instance() | +10 | +80 | 699 | 5,592 | 8 |
+| 9 | `0x00603ff8` | GCPSLKeyCollection\<STHelper*\>::AddItem | +2 | +48 | 289 | 6,936 | 24 |
+| 10 | `0x00603344` | HWStandardTimer::InternalCallObservers | +2 | +16 | 222 | 1,776 | 8 |
 
-| Rank | Caller | Resolved Function | D_LiveCnt | D_LiveBytes | Live_Cnt Total | Live_Bytes Total | AvgSz |
-|------|--------|-------------------|-----------|-------------|----------------|------------------|-------|
-| **#1** | `0x00b05b53` | **protobuf ExtensionSet::GetFloat** | +5,564 | **+94,588** | 510,588 | 8,701,818 | 17 |
-| #2 | `0x00be63c8` | sqlite3CreateFunc | +19 | +12,008 | 10,536 | 2,928,800 | 510 |
-| #3 | `0x00603bd4` | Rb_tree\<HWSoftwareTimer*\>::clear | +44 | +1,056 | 4,280 | 102,720 | 24 |
-| #4 | `0x008aa894` | GCPSLHexConvert::Ascii2HexString | +9 | +336 | 926 | 30,352 | 23 |
-| #5 | `0x008a9910` | GCPSLKeyValue copy ctor | +16 | +149 | 1,425 | 11,506 | 8 |
-| #6 | `0x005ffa54` | ObjectEditingManager::Instance() | +17 | +136 | 1,527 | 12,216 | 8 |
-| #7 | `0x75f2ace5` | libstdc++ (string alloc) | +14 | +112 | 1,627 | 13,016 | 8 |
-| #8 | `0x005ffacc` | RuntimePersistenceManager::Instance() | +10 | +80 | 699 | 5,592 | 8 |
-| #9 | `0x00603ff8` | GCPSLKeyCollection\<STHelper*\>::AddItem | +2 | +48 | 289 | 6,936 | 24 |
-| #10 | `0x00603344` | HWStandardTimer::InternalCallObservers | +2 | +16 | 222 | 1,776 | 8 |
+The #1 caller dominates everything else by an order of magnitude.
 
-### 4.3 Understanding the Columns
+**Breaking down the #1 leaker** (`0x00b05b53` — protobuf ExtensionSet::GetFloat): 633K total allocations over 326 minutes, only 122K freed — 80.6% never freed. That's 510K live allocations holding 8.7 MB, and in just the last snapshot interval (~3.5 min) another 94 KB leaked. Average allocation size of 17-22 bytes — tiny, consistent with protobuf's internal extension field structures.
 
-For the **#1 leaker** (`0x00b05b53` = protobuf ExtensionSet::GetFloat):
+For contrast, `GCPString::GCPString()` made 275K allocations in snap #1 with D_LiveBytes of +330K (warmup), but by snap #2 the delta dropped to zero. Memory actively recycled, not a leak. That's the difference — leakers have a persistent positive D_LiveBytes, while healthy callers stabilize.
 
-- **AllocCnt = 633,391**: This caller made 633K allocations over 326 minutes
-- **FreeCnt = 122,803**: Only 122K of those were freed → **80.6% NEVER FREED**
-- **Live_Cnt = 510,588**: Half a million allocations are still alive in memory
-- **Live_Bytes = 8,701,818**: Those live allocations consume 8.7 MB
-- **D_LiveBytes = +94,588**: In just the last 500K-malloc interval (~3.5 min), another 94 KB leaked
-- **AvgSz = 17-22 bytes**: Tiny allocations — consistent with protobuf internal structures
-
-**Contrast with a NON-leaking high-throughput caller** (not shown in later snapshots because D_LiveBytes = 0):
-
-- `GCPString::GCPString()` at snap #1: 275K allocs, 262K frees, D_LiveBytes = +330K (initial warmup)
-- By snap #2: D_LiveBytes ≈ 0 → memory is actively recycled → **NOT a leak**
-
-### 4.4 Stability Check: Is D_LiveBytes Consistent?
+**Stability verification** — is the delta consistent or just noise?
 
 | Snapshot | Evictions | #1 D_LiveBytes | #2 D_LiveBytes |
 |----------|-----------|---------------|---------------|
@@ -160,159 +116,129 @@ For the **#1 leaker** (`0x00b05b53` = protobuf ExtensionSet::GetFloat):
 | #3 | 3 | +95,727 | +6,904 |
 | #92 | 517,028 | +94,588 | +12,008 |
 
-The #1 leaker's delta is remarkably stable (~95 KB/snap) from early perfect-tracking (3 evictions) through late degraded-tracking (517K evictions). **This rules out the possibility that evictions are creating a false positive.**
+The #1 leaker holds rock-steady at ~95 KB/snap from early perfect-tracking through late degraded-tracking. This rules out evictions creating a false positive.
 
 ---
 
-## 5. Reconciling Tracked Leak with VmData Growth
+## Reconciling the Numbers — Tracked Leak vs. VmData Growth
+***************************************************************************************************************************************************
 
-### 5.1 The Gap
+The tracked leak rate is ~108 KB per snapshot interval, or about 31 KB/min in raw leaked bytes. VmData grows at 173 kB/min. So the tracker only accounts for ~18% of the VmData growth. Where's the rest?
 
-- **Tracked leak rate**: ~108 KB per 500K-malloc interval → ~31 KB/min
-- **VmData growth rate**: ~173 KB/min
-- **Ratio**: Tracked = ~18% of VmData growth
+It's ptmalloc2 overhead and fragmentation. glibc's allocator adds an 8-16 byte chunk header to every `malloc()`, and ARM32 alignment rounds everything to 8-byte boundaries. A 17-byte allocation actually consumes a 32-byte chunk (24 bytes usable + 8 bytes header), nearly doubling the real heap cost.
 
-### 5.2 Why the Gap Exists: ptmalloc2 Overhead and Fragmentation
+Then there's fragmentation. Those 510K tiny leaked objects are scattered throughout the heap, interleaved with properly-freed allocations. They act as pins — each one holds its page in use and prevents glibc from consolidating free space or returning pages to the OS. ptmalloc2 rarely gives memory back anyway.
 
-glibc's ptmalloc2 allocator adds overhead to every allocation:
-
-1. **Per-allocation overhead**: Each `malloc()` adds a 8-16 byte chunk header. The #1 leaker allocates 17-byte objects → actual heap consumption is ~33 bytes each (nearly 2x).
-
-2. **Alignment**: ptmalloc2 aligns to 8 bytes on ARM32. A 17-byte allocation uses a 32-byte chunk (24 bytes data + 8 bytes header).
-
-3. **Fragmentation**: 510K tiny leaked objects are scattered throughout the heap, interleaved with properly-freed allocations. This prevents glibc from consolidating free space or returning pages to the OS. Even though many bytes have been freed, the leaked objects act as "pins" holding entire pages in use.
-
-4. **Arena/heap expansion**: ptmalloc2 requests memory from the OS in large chunks (via `brk` or `mmap`). It rarely returns it. The combination of fragmentation and leaked pins means VmData grows much faster than the raw leaked bytes.
-
-**Accounting estimate:**
-- 510K leaked objects × 32 bytes (with overhead) = **16.3 MB** in actual heap
-- Plus fragmentation preventing page reclaim of surrounding freed memory: 2-3x factor
-- Total estimated impact: **~33-49 MB** — consistent with the observed 56 MB VmData growth
+Working the math: 510K leaked objects at 32 bytes each (with chunk overhead) = ~16.3 MB in actual heap usage. Add a 2-3x fragmentation multiplier for pinned pages, and you get ~33-49 MB of real VmData impact. That's consistent with the observed 56 MB growth.
 
 ---
 
-## 6. Root Cause: ISOM Adaptor Memory Leaks
+## Root Cause — ISOM Adaptor Leaks
+***************************************************************************************************************************************************
 
-### 6.1 What is ExtensionSet::GetFloat?
+**What is ExtensionSet::GetFloat?**
 
-The #1 leaker address resolves to `google::protobuf::internal::ExtensionSet::GetFloat`. This is NOT a function the application calls directly — it's protobuf's **internal memory management** for message extension fields.
+The top leaker resolves to `google::protobuf::internal::ExtensionSet::GetFloat`. The application never calls this directly — it's protobuf's internal memory management for message extension fields. When a protobuf message with extensions is created and populated via `ParseFromArray()`, protobuf allocates small internal structures for each extension value. These get freed when the message is deleted.
 
-When a protobuf message with extensions is created and populated (via `ParseFromArray()`), protobuf allocates small internal structures to hold each extension field value. These are freed when the message object is deleted.
+If the message object is never deleted, the internal allocations leak. That's exactly what's happening.
 
-**If the message object is never deleted, these internal allocations leak.**
-
-### 6.2 The Leaked Object: IsomRequestObject
-
-In `CISOMAdaptor::ForwardReqToInterfaces()` (CISOMAdaptor.cpp):
+**The leaked object** is `IsomRequestObject`, allocated in `CISOMAdaptor::ForwardReqToInterfaces()` (CISOMAdaptor.cpp):
 
 ```cpp
 cISOMObj = new IsomRequestObject();           // Allocated here
 cISOMObj->ParseFromArray(pchData + ...);      // Protobuf internals allocate extension fields
 ```
 
-The ISOM protocol uses protobuf 2.5.0 extensions extensively (`HasExtension`, `GetExtension`, `MutableExtension`). Each `ParseFromArray()` call allocates the internal `ExtensionSet` entries.
+The ISOM protocol uses protobuf 2.5.0 extensions heavily. Each `ParseFromArray()` call populates the internal `ExtensionSet` entries. I traced five distinct paths where these objects leak:
 
-### 6.3 Where It Leaks
+**Path 1 — ENTITY/CONFIG with null interfaces** (CISOMAdaptor.cpp ~line 587).
+`RegisterInfoInterface()` and `RegisterConfigInterface()` are never called anywhere in the codebase. Both interface pointers are permanently nullptr. So every ENTITY or CONFIG type ISOM request hits the `if (nullptr != m_pcInfoInterface)` check, falls through with no else branch, and leaks `cISOMObj` and `pchPayLoad`:
 
-**Leak Path #1 — ENTITY/CONFIG with null interfaces (CISOMAdaptor.cpp ~line 587):**
 ```cpp
 case ENTITY:
 {
-    if (nullptr != m_pcInfoInterface)      // ALWAYS nullptr — never registered!
+    if (nullptr != m_pcInfoInterface)      // Always nullptr — never registered
     {
         m_pcInfoInterface->Process(cISOMObj, pchPayLoad);
     }
-    // NO ELSE! cISOMObj and pchPayLoad leak here
+    // No else — cISOMObj and pchPayLoad leak
 }
 break;
 ```
 
-`RegisterInfoInterface()` and `RegisterConfigInterface()` are **never called anywhere in the codebase**. Both interface pointers are permanently nullptr. Every ENTITY or CONFIG type ISOM request leaks the `IsomRequestObject*` and its payload buffer.
+**Path 2 — CISOMCmdInterface::Process() default case** (~line 488).
+The entity type switch has 20+ specific cases. Any unrecognized entity type hits the default, which does nothing and leaks all three objects (`pcISOMGcpCmd`, `pcISOMReqObj`, `pchPayload`).
 
-**Leak Path #2 — CISOMCmdInterface::Process() default case (~line 488):**
+**Path 3 — Sub-command NOT_SUPPORTED paths** (~10+ files).
+Various sub-command switches set `ISOM_GCP_CMD_NOT_SUPPORTED` in the default case and break without cleanup. All three objects leak.
+
+**Path 4 — ProcessObjectEditingConfig error paths.**
+Every error branch in this function leaks `pcISOMGcpCmd`, `pcISOMReqObj`, and `pchPayload`.
+
+**Path 5 — pcISOMGcpCmd only freed in one place.**
+`delete pcISOMGcpCmd` exists only in `ReturnNotification()` (~line 905), the async callback. Every synchronous error and default path leaks it.
+
+**Bonus bug — delete vs delete[] mismatch** in `IISOMReq::SendResponseStatus()` (IISOMReq.cpp ~line 193):
+
 ```cpp
-switch (pcISOMGcpCmd->GetEntityType())
-{
-    case ...: { ... } break;
-    case ...: { ... } break;
-    // 20+ specific cases...
-    
-    default:        // Unrecognized entity type
-    break;          // pcISOMGcpCmd + pcISOMReqObj + pchPayload ALL LEAK
-}
+delete pchSendBuffer;      // BUG: was allocated with new char[], must be delete[]
 ```
 
-**Leak Path #3 — Sub-command NOT_SUPPORTED paths (~10+ files):**
-```cpp
-default:
-    pcISOMGcpCmd->SetCommandSupport(ISOM_GCP_CMD_NOT_SUPPORTED);
-    break;   // All three objects leak
-```
-
-**Leak Path #4 — ProcessObjectEditingConfig error paths:**
-All error branches in this function leak `pcISOMGcpCmd`, `pcISOMReqObj`, and `pchPayload`.
-
-**Leak Path #5 — pcISOMGcpCmd only freed in ONE place:**
-`delete pcISOMGcpCmd` exists only in `ReturnNotification()` (~line 905) — the async callback. Every synchronous error/default path leaks it.
-
-### 6.4 Additional Bug: delete vs delete[] Mismatch
-
-In `IISOMReq::SendResponseStatus()` (IISOMReq.cpp ~line 193):
-```cpp
-delete pchSendBuffer;      // BUG: allocated with new char[], must be delete[]
-```
-This is **undefined behavior** that can corrupt the heap allocator.
+This is undefined behavior and can corrupt the heap allocator.
 
 ---
 
-## 7. The #2 Leaker: sqlite3CreateFunc
+## The #2 Leaker — sqlite3CreateFunc
+***************************************************************************************************************************************************
 
-**Address:** `0x00be63c8` → `sqlite3CreateFunc` / `createFunctionApi`  
-**Pattern:** +19 live objects per snapshot, +12 KB/snap, avg 510 bytes each  
-**Total:** 10,536 live objects, 2.9 MB
+Address `0x00be63c8` resolves to `sqlite3CreateFunc` / `createFunctionApi`. The pattern is +19 live objects per snapshot, +12 KB/snap, average 510 bytes each and 10,536 live objects totaling 2.9 MB.
 
-This suggests custom SQL functions are being repeatedly registered without proper cleanup. Each registration allocates a function descriptor (~510 bytes) that persists. This is a secondary leak worth investigating after the ISOM fixes.
+This looks like custom SQL functions being repeatedly registered without cleanup. Each registration allocates a ~510-byte function descriptor that never gets freed. Worth investigating after the ISOM fixes.
 
 ---
 
-## 8. Non-Leaking Callers (How to Distinguish)
+## Non-Leaking Callers — How to Tell the Difference
+***************************************************************************************************************************************************
 
-Look at callers that appear in snapshot #1 but have `D_LiveBytes = 0` from snapshot #2 onward:
+Some callers show up with large Live_Bytes in the first snapshot but then go flat:
 
 | Caller | Function | Snap #1 Live_Bytes | Snap #2 D_LiveBytes | Verdict |
 |--------|----------|-------------------|---------------------|---------|
-| `0x008b2c14` | map\<uint,GCPString\>::operator[] | 103,860 | 0 | **Not leak — one-time init** |
-| `0x00687b7c` | Rb_tree emplace (GCPString→uint) | 52,560 | 0 | **Not leak — one-time init** |
-| `0x00b5e193` | protobuf FieldDescriptorProto dtor | 26,112 | 0 | **Not leak — one-time init** |
-| `0x0062b8a8` | (resolved to internal) | 6,120 | 0 | **Not leak — stable** |
+| `0x008b2c14` | map\<uint,GCPString\>::operator[] | 103,860 | 0 | Not leak — init allocation |
+| `0x00687b7c` | Rb_tree emplace (GCPString→uint) | 52,560 | 0 | Not leak — init allocation |
+| `0x00b5e193` | protobuf FieldDescriptorProto dtor | 26,112 | 0 | Not leak — init allocation |
+| `0x0062b8a8` | (resolved to internal) | 6,120 | 0 | Not leak — stable |
 
-**Rule:** If `D_LiveBytes = 0` after warm-up (snapshot 2+), the caller is NOT leaking. It allocated during initialization and those allocations are permanent but bounded.
-
----
-
-## 9. Summary
-
-| Finding | Detail |
-|---------|--------|
-| **Primary leak** | protobuf ExtensionSet allocations from leaked `IsomRequestObject*` in ISOM adaptor |
-| **Leak rate** | ~173 kB/min VmData growth (~31 kB/min raw leaked bytes + ptmalloc fragmentation) |
-| **Root cause** | Missing cleanup (delete) on error/default paths in CISOMAdaptor and CISOMCmdInterface |
-| **Secondary leak** | sqlite3CreateFunc — repeated function registration (~12 kB/snap) |
-| **Additional bug** | delete vs delete[] mismatch in IISOMReq.cpp (undefined behavior) |
-| **Confidence** | 99% — consistent across 92 snapshots over 5.4 hours with stable D_LiveBytes |
-
-### Recommended Fixes (Priority Order)
-
-1. **CISOMAdaptor::ForwardReqToInterfaces()**: Add `else { delete cISOMObj; delete[] pchPayLoad; }` to ENTITY, CONFIG, and CUSTOM cases
-2. **CISOMCmdInterface::Process()**: Add cleanup for pcISOMGcpCmd, pcISOMReqObj, pchPayload in default case
-3. **All sub-command NOT_SUPPORTED defaults**: Add cleanup after setting NOT_SUPPORTED
-4. **ProcessObjectEditingConfig()**: Fix all error paths to clean up all three objects
-5. **IISOMReq.cpp**: Change `delete pchSendBuffer` to `delete[] pchSendBuffer`
-6. **Process() mutex**: Add `mpMutex->Post()` to the FillCommandObjFromISOMReq failure path (deadlock risk)
+If D_LiveBytes is zero after the warmup period (snapshot 2 onward), the caller isn't leaking. It allocated during initialization and those allocations are permanent but bounded.
 
 ---
 
-## Appendix A: How to Read malloc_track Output
+## Findings
+
+| | |
+|---|---|
+| Primary leak | Protobuf ExtensionSet allocations from leaked `IsomRequestObject*` in the ISOM adaptor |
+| Leak rate | ~173 kB/min VmData growth (~31 kB/min raw bytes + ptmalloc fragmentation) |
+| Root cause | Missing cleanup (delete) on error/default paths in CISOMAdaptor and CISOMCmdInterface |
+| Secondary leak | sqlite3CreateFunc — repeated function registration (~12 kB/snap) |
+| Additional bug | delete vs delete[] mismatch in IISOMReq.cpp (undefined behavior) |
+| Confidence | 99% — consistent across 92 snapshots over 5.4 hours |
+
+**Recommended fixes, in priority order:**
+
+1. `CISOMAdaptor::ForwardReqToInterfaces()` — add `else { delete cISOMObj; delete[] pchPayLoad; }` to the ENTITY, CONFIG, and CUSTOM cases
+2. `CISOMCmdInterface::Process()` — add cleanup for pcISOMGcpCmd, pcISOMReqObj, pchPayload in the default case
+3. All sub-command NOT_SUPPORTED defaults — add cleanup after setting NOT_SUPPORTED
+4. `ProcessObjectEditingConfig()` — fix all error paths to clean up all three objects
+5. `IISOMReq.cpp` — change `delete pchSendBuffer` to `delete[] pchSendBuffer`
+6. `Process()` mutex — add `mpMutex->Post()` to the FillCommandObjFromISOMReq failure path (deadlock risk)
+
+---
+
+## Appendix A — Reading malloc_track Output
+***************************************************************************************************************************************************
+
+A sample snapshot looks like this:
 
 ```
 ================================================================================
@@ -324,65 +250,50 @@ Look at callers that appear in snapshot #1 but have `D_LiveBytes = 0` from snaps
   0x00b05b53  510588 +5564  8701818 +94588  633391  122803  22  * suspect *
 ```
 
-**Header line:**
-- `SNAPSHOT #92`: 92nd dump (every 500K malloc calls)
-- `Elapsed: 326m 18s`: Wall clock since tracking started
-- `VmData: 105468 kB`: Current virtual memory data segment size from /proc/self/status
-- `Total allocs: 46000000`: Cumulative malloc/new calls since start
-- `Total frees tracked: 44388735`: Frees where we found the original caller in our hash map
-- `PtrMap used: 963458/1048576`: Hash map occupancy (lower is better)
-- `Evictions: 517028`: Hash map collisions that caused tracking loss (lower is better)
+The header fields: `SNAPSHOT #92` is the 92nd dump (every 500K malloc calls). `Elapsed` is wall clock time since tracking started. `VmData` is the current data segment size from `/proc/self/status`. `PtrMap used` is hash map occupancy — lower is better. `Evictions` is how many hash map collisions caused tracking loss.
 
-**Per-caller line (reading left to right):**
-- `0x00b05b53`: Runtime address of the caller (use addr2line to resolve)
-- `510588`: Live_Cnt — currently alive allocations from this caller
-- `+5564`: D_LiveCnt — change since previous snapshot
-- `8701818`: Live_Bytes — bytes currently alive
-- `+94588`: **D_LiveBytes — THE LEAK SIGNAL** (change in live bytes since previous snapshot)
-- `633391`: AllocCnt — total allocations ever made by this caller
-- `122803`: FreeCnt — total frees attributed back to this caller
-- `22`: AvgSz — average bytes per allocation
+Per-caller columns, left to right: the runtime address of the caller, Live_Cnt (alive allocations), D_LiveCnt (change since last snapshot), Live_Bytes (bytes alive), D_LiveBytes (the leak signal — change in live bytes), AllocCnt (total allocations ever), FreeCnt (total frees attributed back), and AvgSz (average bytes per allocation).
 
-**Flags:**
-- `*** LEAK ***`: D_LiveBytes > 100,000 (strong leak signal)
-- `* suspect *`: D_LiveBytes > 10,000
-- `~ growing ~`: D_LiveBytes > 0 with D_LiveCnt > 0
+Status flags: `*** LEAK ***` means D_LiveBytes > 100,000, `* suspect *` means > 10,000, and `~ growing ~` means D_LiveBytes > 0 with a positive D_LiveCnt.
 
-## Appendix B: Address Resolution
+The source for all of this: snapshot rows are assembled in [record_alloc()](../src/malloc_track_tracking.c#L357), free-side updates happen in [record_free()](../src/malloc_track_tracking.c#L708), and module names come from [resolve_map_addr()](../src/malloc_track_runtime.c#L80).
+
+
+## Appendix B — Address Resolution
+***************************************************************************************************************************************************
 
 ```bash
-# 1. Get base address from maps file
+# 1. Get the base address from the maps file
 #    00499000-00e1f000 r-xp ... /honeywell/app/Eagle_Main
 #    Base = 0x00499000
 
-# 2. Compute offset
+# 2. Compute the offset
 #    python3 -c "print(hex(0x00b05b53 - 0x00499000))"
 #    → 0x66cb53
 
-# 3. Resolve with addr2line (use UNSTRIPPED binary!)
+# 3. Resolve with addr2line (use the UNSTRIPPED binary)
 arm-fslc-linux-gnueabi-addr2line -e Eagle_Main -f -C 0x66cb53
-# Output:
 #   google::protobuf::internal::ExtensionSet::GetFloat
 #   ??:?
 ```
 
-**Note:** The binary must have debug symbols (not stripped). The `Eagle_Main` in the Tools/malloc_track directory is the unstripped version. The one on the panel at `/honeywell/app/Eagle_Main` is stripped.
+The binary must have debug symbols. The `Eagle_Main` in Tools/malloc_track is the unstripped version; the one on the panel at `/honeywell/app/Eagle_Main` is stripped.
 
-## Appendix C: Deploying malloc_track.so
+
+## Appendix C — Deploying malloc_track.so
+***************************************************************************************************************************************************
 
 ```bash
-# Build (on WSL with ARM cross-compiler):
+# Build (WSL with ARM cross-compiler):
 cd Tools/malloc_track
 ./build.sh
 
 # Copy to panel:
 scp malloc_track.so root@<panel_ip>:/honeywell/app/
 
-# Enable (edit service file):
-# Change ExecStart line in /lib/systemd/system/01eagleMain.service to:
+# Enable — edit the service file:
+#   Change ExecStart in /lib/systemd/system/01eagleMain.service to:
 #   ExecStart=/bin/sh -c 'LD_PRELOAD=/honeywell/app/malloc_track.so exec /honeywell/app/Eagle_Main'
-
-# Restart:
 systemctl daemon-reload
 systemctl restart 01eagleMain.service
 
@@ -390,8 +301,8 @@ systemctl restart 01eagleMain.service
 cat /tmp/malloc_track_dump.txt    # Latest snapshot
 cat /tmp/malloc_track_log.txt     # Full history
 
-# Disable (IMPORTANT — tracker uses 12 MB for hash map):
-# Restore original ExecStart line (remove LD_PRELOAD)
+# Disable (important — tracker uses 12 MB for the hash map):
+#   Restore the original ExecStart line (remove LD_PRELOAD)
 systemctl daemon-reload
 systemctl restart 01eagleMain.service
 rm /honeywell/app/malloc_track.so /tmp/malloc_track_*.txt

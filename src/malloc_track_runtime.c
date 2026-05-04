@@ -1,5 +1,8 @@
 #include "malloc_track_internal.h"
 
+#include <errno.h>
+#include <sys/stat.h>
+
 /*
  * Runtime/bootstrap support for the malloc interposer.
  *
@@ -9,19 +12,11 @@
  *   - How do we resolve raw addresses to module+offset form?
  */
 
-/*
- * Simple, manually implemented hex string parser.
- * We cannot use standard functions like `strtoul` or `sscanf` here easily because 
- * standard string functions sometimes allocate memory internally depending on the system, 
- * which could recursively call our intercepted malloc.
- * EXAMPLE: Given the string "0x7ffff7a0b000", this function manually shifts bits 
- * to return the numerical unsigned long value 140737347891200.
- */
 unsigned long parse_hex_str(const char *s)
 {
     unsigned long r = 0;
     if (!s) return 0;
-    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2; // Skip "0x" prefix
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
     while (*s) {
         int c = *s++;
         if (c >= '0' && c <= '9')      r = (r << 4) | (unsigned long)(c - '0');
@@ -32,16 +27,119 @@ unsigned long parse_hex_str(const char *s)
     return r;
 }
 
-/*
- * Reads the Linux Memory Map from `/proc/self/maps`.
- * This gives us the starting and ending addresses of the executable and all loaded shared libraries.
- * We need this to convert a raw memory address (e.g., 0x401050) into something humans can map
- * back to source code (e.g., my_program + 0x1050).
- * 
- * IMPORTANT: It uses low-level `open()` and `read()` instead of `fopen()` because `fopen()` calls `malloc()`.
- * EXAMPLE: Reads a line like "7ffff7a0d000-7ffff7b95000 r-xp 00000000 /usr/lib/libc.so" and 
- * stores a record that `libc.so` spans from 0x7ffff7a0d000 to 0x7ffff7b95000.
- */
+static size_t mt_copy_string(char *dst, size_t dst_size, const char *src)
+{
+    size_t idx = 0;
+    if (dst_size == 0) return 0;
+    if (!src) {
+        dst[0] = 0;
+        return 0;
+    }
+    while (idx + 1 < dst_size && src[idx]) {
+        dst[idx] = src[idx];
+        idx++;
+    }
+    dst[idx] = 0;
+    return idx;
+}
+
+static void mt_trim_trailing_slashes(char *path)
+{
+    size_t len;
+    if (!path || !path[0]) return;
+    len = strlen(path);
+    while (len > 1 && path[len - 1] == '/') {
+        path[--len] = 0;
+    }
+}
+
+static void mt_build_output_path(char *dst, size_t dst_size, const char *dir, const char *name)
+{
+    size_t pos;
+    int need_sep;
+
+    pos = mt_copy_string(dst, dst_size, dir);
+    if (pos == 0 || pos >= dst_size) return;
+
+    need_sep = !(pos == 1 && dst[0] == '/') && dst[pos - 1] != '/';
+    if (need_sep) {
+        if (pos + 1 >= dst_size) {
+            dst[0] = 0;
+            return;
+        }
+        dst[pos++] = '/';
+        dst[pos] = 0;
+    }
+
+    if (pos + mt_copy_string(dst + pos, dst_size - pos, name) >= dst_size) {
+        dst[0] = 0;
+    }
+}
+
+static void mt_ensure_dir_exists(const char *dir)
+{
+    char tmp[PATH_MAX];
+    size_t len;
+    size_t idx;
+
+    len = mt_copy_string(tmp, sizeof(tmp), dir);
+    if (len == 0 || len >= sizeof(tmp)) return;
+
+    for (idx = 1; idx < len; idx++) {
+        if (tmp[idx] == '/') {
+            tmp[idx] = 0;
+            if (mkdir(tmp, 0755) < 0 && errno != EEXIST) {
+                tmp[idx] = '/';
+                return;
+            }
+            tmp[idx] = '/';
+        }
+    }
+
+    if (mkdir(tmp, 0755) < 0 && errno != EEXIST) {
+        return;
+    }
+}
+
+void malloc_track_init_output_paths(void)
+{
+    const char *env_dir = getenv("MALLOC_TRACK_OUTPUT_DIR");
+
+    if (env_dir && *env_dir) {
+        mt_copy_string(g_output_dir, sizeof(g_output_dir), env_dir);
+        mt_trim_trailing_slashes(g_output_dir);
+    }
+
+    if (!g_output_dir[0]) {
+        mt_copy_string(g_output_dir, sizeof(g_output_dir), DEFAULT_OUTPUT_DIR);
+    }
+
+    mt_ensure_dir_exists(g_output_dir);
+
+    mt_build_output_path(g_dump_file, sizeof(g_dump_file), g_output_dir, DUMP_FILE_NAME);
+    mt_build_output_path(g_latest_file, sizeof(g_latest_file), g_output_dir, LATEST_FILE_NAME);
+    mt_build_output_path(g_maps_file, sizeof(g_maps_file), g_output_dir, MAPS_FILE_NAME);
+    mt_build_output_path(g_summary_file, sizeof(g_summary_file), g_output_dir, SUMMARY_FILE_NAME);
+    mt_build_output_path(g_bt_file, sizeof(g_bt_file), g_output_dir, BT_FILE_NAME);
+    mt_build_output_path(g_target_bt_file, sizeof(g_target_bt_file), g_output_dir, TARGET_BT_FILE_NAME);
+}
+
+void write_hex_fd(int fd, unsigned long v)
+{
+    char hb[HEX_BUF_SIZE];
+    int i;
+
+    hb[0] = '0';
+    hb[1] = 'x';
+    hb[HEX_CHARS] = 0;
+    for (i = HEX_CHARS - 1; i >= 2; i--) {
+        int d = (int)(v & 0xF);
+        hb[i] = d < 10 ? '0' + d : 'a' + d - 10;
+        v >>= 4;
+    }
+    (void)write(fd, hb, HEX_CHARS);
+}
+
 void parse_maps_table(void)
 {
     int fd = open("/proc/self/maps", O_RDONLY);
@@ -52,23 +150,17 @@ void parse_maps_table(void)
     int lpos = 0;
     g_maps_n = 0;
 
-    // Read the file chunk by chunk
     while ((n = read(fd, buf, sizeof(buf))) > 0) {
         ssize_t i;
         for (i = 0; i < n && g_maps_n < MAX_MAP_ENTRIES; i++) {
-            // Wait until a full line is assembled
             if (buf[i] == '\n' || lpos >= (int)sizeof(linebuf) - 1) {
                 linebuf[lpos] = 0;
-                
-                // We only care about executable regions (marked with 'r-xp') where code runs
                 if (lpos > 20 && strstr(linebuf, "r-xp")) {
                     unsigned long start = parse_hex_str(linebuf);
                     char *dash = strchr(linebuf, '-');
                     unsigned long end = dash ? parse_hex_str(dash + 1) : 0;
                     char *name = NULL;
                     char *p = linebuf + lpos - 1;
-                    
-                    // Parse the end of the line which contains the file path (e.g. /usr/lib/libc.so)
                     while (p > linebuf && *p != ' ' && *p != '\t') p--;
                     if (p > linebuf && *(p + 1) == '/') name = p + 1;
 
@@ -76,7 +168,6 @@ void parse_maps_table(void)
                         g_maps_tab[g_maps_n].start = start;
                         g_maps_tab[g_maps_n].end = end;
 
-                        // Only take the base file name (strip folders) for cleaner logs
                         char *slash = name;
                         char *s;
                         for (s = name; *s; s++) {
@@ -93,7 +184,7 @@ void parse_maps_table(void)
                         g_maps_n++;
                     }
                 }
-                lpos = 0; // Reset for next line
+                lpos = 0;
             } else {
                 linebuf[lpos++] = buf[i];
             }
@@ -102,70 +193,39 @@ void parse_maps_table(void)
     close(fd);
 }
 
-/*
- * Takes a raw runtime memory address (e.g., 0x7ffff7a0b000) and figures out 
- * which library/module it belongs to and what its offset is within that module.
- * EXAMPLE: If `libc.so` is loaded at 0x7ffff7a0d000, and a crash or malloc request 
- * came from 0x7ffff7a0d050, this function subtracts the start address to output:
- * module: "libc.so", out_offset: 0x50.
- */
 const char *resolve_map_addr(unsigned long addr, unsigned long *out_offset)
 {
     int i;
     for (i = 0; i < g_maps_n; i++) {
-        // If the address falls within the start and end bounds of this mapped library:
         if (addr >= g_maps_tab[i].start && addr < g_maps_tab[i].end) {
             *out_offset = addr - g_maps_tab[i].start;
             return g_maps_tab[i].name;
         }
     }
     *out_offset = addr;
-    return "???"; // Module not found
+    return "???";
 }
 
-/*
- * Checks if a pointer was given out from our static boot buffer.
- * EXAMPLE: If `p` points to memory inside `g_boot`, we know it is a temporary 
- * boot allocation and MUST NOT be passed to the real system `free()`.
- */
 int is_boot_ptr(void *p)
 {
     return (char *)p >= g_boot && (char *)p < g_boot + sizeof(g_boot);
 }
 
-/*
- * When the program first starts, the dynamic linker triggers malloc() calls BEFORE
- * we have even finished setting up our tool. Since we intercepted malloc, we CANNOT ask the
- * OS for memory yet (we don't know where the real malloc is!). 
- * So, we answer these first few early requests from a tiny pre-allocated static byte array.
- * EXAMPLE: During early boot, the OS might request 24 bytes. This function returns a pointer 
- * to the start of `g_boot`, and advances the internal `g_boot_off` by 24 (rounded up to 32 
- * for safe 8-byte CPU alignment).
- */
 void *boot_alloc(size_t total)
 {
     size_t off = g_boot_off;
-    total = (total + 7) & ~(size_t)7; // Align the size request to an 8-byte boundary
+    total = (total + 7) & ~(size_t)7;
     if (off + total <= sizeof(g_boot)) {
         g_boot_off = off + total;
         return g_boot + off;
     }
-    return NULL; // Out of boot memory!
+    return NULL;
 }
 
-/*
- * The critical function that locates the REAL `malloc` provided by the C Standard Library.
- * Uses `dlsym(RTLD_NEXT)` which basically means "find the NEXT definition of this function 
- * in the linking chain that isn't me".
- * EXAMPLE: When the app calls our completely custom `malloc()`, we eventually have to ask 
- * the real OS for memory. We use `dlsym` to grab a pointer back to `/lib/libc.so`'s internal 
- * malloc, allowing us to act as a middle-man.
- */
 void resolve(void)
 {
-    if (real_malloc) return; // We already found them.
-    if (g_resolving) return; // Prevent infinite loop if dlsym itself calls malloc internally.
-    
+    if (real_malloc) return;
+    if (g_resolving) return;
     g_resolving = 1;
     real_malloc = dlsym(RTLD_NEXT, "malloc");
     real_free = dlsym(RTLD_NEXT, "free");
@@ -174,14 +234,6 @@ void resolve(void)
     g_resolving = 0;
 }
 
-/*
- * Copies the /proc/self/maps file to a safe location once per run.
- * Memory maps can change slightly over time, but this gives a robust snapshot.
- * We use lazy-initialization so it only triggers upon the first actual dump.
- * EXAMPLE: Once the app reaches 500,000 mallocs for the first time, this function 
- * strictly uses system calls to safely clone `/proc/self/maps` into `/tmp/malloc_track_maps.txt` 
- * without causing internal allocations. Subsequent snapshots skip this (since `g_maps_done` = 1).
- */
 void capture_maps_lazy(void)
 {
     if (g_maps_done) return;
@@ -191,13 +243,12 @@ void capture_maps_lazy(void)
         int src = open("/proc/self/maps", O_RDONLY);
         if (src < 0) return;
         {
-            int dst = open(MAPS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            int dst = open(g_maps_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (dst < 0) {
                 close(src);
                 return;
             }
             {
-                // Simple buffered copy using low level read/write system calls
                 char buf[1024];
                 ssize_t n;
                 while ((n = read(src, buf, sizeof(buf))) > 0) {

@@ -1,6 +1,7 @@
 #!/bin/bash
 export PATH=/usr/bin:/bin:/opt/iotgw-debug/3.1/sysroots/x86_64-fslcsdk-linux/usr/bin/arm-fslc-linux-gnueabi/:$PATH
-BIN=/home/ranj/WorkDir_Ranj/Eagle_Panel_Software/Tools/malloc_track/Eagle_Main
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BIN="${1:-$SCRIPT_DIR/../Eagle_Main}"
 # Base from maps: 00499000-00e1f000 r-xp ... /honeywell/app/Eagle_Main
 BASE=$((0x00499000))
 
